@@ -529,6 +529,8 @@ sealed class MainForm : Form
     /// <summary>Otomatik test: gerçek fareyle adaya dosya sürükler, düğmeye basar, sonra bütün belge türlerini dener.</summary>
     async Task<string> ConvertTest(Island island, string folder)
     {
+        // Günlüğe sığsın diye küçültülür.
+        void Small(Image page, float scale, string name) { using (page) { using var small = new Bitmap(page, (int)(page.Width * scale), (int)(page.Height * scale)); small.Save(Path.Combine(folder, name), System.Drawing.Imaging.ImageFormat.Jpeg); } }
         void Save(Overlay o, string name) { o.Redraw(); o.LastFrame?.Save(Path.Combine(folder, name)); }
         var log = "";
         island.ForceOpen = false;
@@ -585,7 +587,7 @@ sealed class MainForm : Form
         await Make("udf", docx);
         await Make("docx", pdf);
         await Make("merge", pdf, source, docx);
-        if (await Make("jpg", pdf) is { } pages) File.Copy(Directory.GetFiles(pages).Order().First(), Path.Combine(folder, "belge.png"));
+        if (await Make("jpg", pdf) is { } pages) Small(Image.FromFile(Directory.GetFiles(pages).Order().First()), .42f, "belge.png");
         log += "\nMETIN: " + (text is null ? "" : File.ReadAllText(text).ReplaceLineEndings(" / ").Replace('\f', ' '));
         _desk.Clear();
         _desk.Add([pdf, docx]);
@@ -594,7 +596,7 @@ sealed class MainForm : Form
         await Task.Delay(1200);
         using var full = new MemoryStream();
         await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, full);
-        File.WriteAllBytes(Path.Combine(folder, "donustur-sayfasi.png"), full.ToArray());
+        Small(Image.FromStream(full), .66f, "donustur-sayfasi.png");
         return log;
     }
 
