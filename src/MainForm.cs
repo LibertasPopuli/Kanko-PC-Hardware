@@ -75,7 +75,7 @@ sealed class MainForm : Form
     void Begin()
     {
         Post("app", new { type = "app", version = Application.ProductVersion.Split('+')[0] });
-        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.IslandBig = [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"]; _ = SmokeAsync(_smoke); }
+        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandHideFullscreen = false; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.IslandBig = [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"]; _ = SmokeAsync(_smoke); }
         ApplySettings();
         PostReports();
         new Thread(SensorLoop) { IsBackground = true, Name = "Sensors" }.Start();
@@ -356,7 +356,6 @@ sealed class MainForm : Form
         await Task.Delay(1500);
         File.WriteAllText(file + ".txt", text + "\n----\n" + await Text());
         void Save(Overlay? o, string name) => o?.LastFrame?.Save(Path.Combine(Path.GetDirectoryName(file)!, name));
-        _settings.IslandHideFullscreen = false;
         foreach (var o in new Overlay?[] { _mini, _island }) if (o is not null) { o.KeepFrames = true; o.Redraw(); }
         Save(_mini, "mini.png");
         Save(_island, "ada-kucuk.png");

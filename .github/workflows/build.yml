@@ -44,6 +44,7 @@ jobs:
           foreach ($s in 'Tepside çalış','Mini pencere','Oyun raporu','Kablosuz cihazların pili') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
           foreach ($s in 'Mini pencerede görünenler','Adada görünenler') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
           foreach ($f in 'mini','ada-kucuk','ada-buyuk') { "IMG $f " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\test\$f.png")) }
+          if ((Get-Item test/ada-kucuk.png).Length -lt 700) { throw 'Küçük ada boş çizildi' }
           if (Get-Process KankoPCHardware -ErrorAction SilentlyContinue) { throw 'Yardımcı süreç kapanmadı' }
       - name: FPS sayacını sabit 50 karelik bir programla dene
         run: |

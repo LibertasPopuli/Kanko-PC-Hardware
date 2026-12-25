@@ -86,9 +86,9 @@ sealed class Island : Overlay
         var t = 1 - MathF.Pow(1 - _open, 3);
         var cols = Math.Clamp(_big.Count, 1, Columns);
         var rows = Math.Max(1, (_big.Count + cols - 1) / cols);
-        float tileW = S(158), tileH = S(46), pad = S(18);
+        float tileW = S(168), tileH = S(46), pad = S(18);
         var small = Tiny ? new SizeF(S(70), S(4)) : new SizeF(_smallWidth, smallHeight);
-        var big = new SizeF(cols * tileW + 2 * pad - S(10), rows * tileH + 2 * S(12));
+        var big = new SizeF(cols * tileW + 2 * pad - S(20), rows * tileH + 2 * S(12));
         var size = new Size((int)MathF.Ceiling(small.Width + (big.Width - small.Width) * t), (int)MathF.Ceiling(small.Height + (big.Height - small.Height) * t));
         var screen = Target.Bounds;
         var at = new Point(screen.Left + (screen.Width - size.Width) / 2, screen.Top + (Tiny && _open == 0 ? 0 : (int)S(6)));
@@ -125,7 +125,7 @@ sealed class Island : Overlay
             if (_big.Count == 0) Write(g, "Değer seçilmedi", plain, Fade(Soft, bigAlpha), pad, S(24));
             for (var i = 0; i < _big.Count; i++)
             {
-                float x = pad + i % cols * tileW, y = S(12) + i / cols * tileH, w = tileW - S(10);
+                float x = pad + i % cols * tileW, y = S(12) + i / cols * tileH, w = tileW - S(20);
                 Write(g, _big[i].Label, tileLabel, Fade(Soft, bigAlpha), x, y + S(3), w);
                 var vx = x;
                 using var f = Fit(g, _big[i], w, tileValue);
