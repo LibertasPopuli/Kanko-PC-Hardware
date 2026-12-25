@@ -32,8 +32,9 @@ const gpu = {
 // İşlemci ve anakart sensörleri yalnızca kullanıcı açtıysa gelir.
 const extraOf = (x, kind) => (x.extra || []).filter(q => q.kind === kind);
 const cpuHw = x => extraOf(x, 'cpu')[0];
-const cpuTemp = x => pick(cpuHw(x), 'Temperature', 'tctl/tdie', 'tdie', 'cpu package', 'core max', 'core average');
-const cpuPower = x => pick(cpuHw(x), 'Power', 'package');
+const real = v => v > 0 ? v : undefined; // sürücü okuyamadığında 0 döner
+const cpuTemp = x => real(pick(cpuHw(x), 'Temperature', 'tctl/tdie', 'tdie', 'cpu package', 'core max', 'core average'));
+const cpuPower = x => real(pick(cpuHw(x), 'Power', 'package'));
 function boardTemp(x) {
   const parts = extraOf(x, 'board'), valid = v => v > 5 && v < 120;
   for (const p of parts) { const v = pick(p, 'Temperature', 'motherboard', 'system'); if (valid(v)) return v; }
