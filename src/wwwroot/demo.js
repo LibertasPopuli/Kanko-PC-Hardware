@@ -1,6 +1,7 @@
 'use strict';
 // Uygulama dışında, tarayıcıda arayüzü denemek için uydurma veriler.
 document.getElementById('foot').textContent = 'Örnek veri';
+const demoExtras = !location.search.includes('kapali');
 const G = 2 ** 30, wave = (t, p, a, b) => a + (b - a) * (.5 + .35 * Math.sin(t / p) + .15 * Math.sin(t / p * 3.7));
 const q = (type, name, value) => ({ id: `/gpu/${type}/${name}`, type, name, value });
 function fake(i, time) {
@@ -12,12 +13,17 @@ function fake(i, time) {
     disks: [{ index: 0, read: wave(i, 5, 0, 9e7), write: wave(i, 8, 0, 4e7), active: 12, temp: 46 }, { index: 1, read: 2e5, write: 0, active: 0, temp: null }],
     volumes: [{ letter: 'C:', label: 'Windows', used: 610 * G, total: 931 * G }, { letter: 'D:', label: 'Oyunlar', used: 850 * G, total: 894 * G }],
     net: [{ id: 'e', name: 'Ethernet', device: 'Örnek 2.5G Ethernet', down: wave(i, 6, 0, 8e6), up: wave(i, 9, 0, 9e5), linkSpeed: 1e9 }],
-    fans: { rpm: [980, 1010, 995, 1240, 1235, 1250, 870, 0, 0, 0], pct: [40, 40, 40, 50, 50, 50, 35, 40, 40, 40] } };
+    fans: { rpm: [980, 1010, 995, 1240, 1235, 1250, 870, 0, 0, 0], pct: [40, 40, 40, 50, 50, 50, 35, 40, 40, 40] },
+    extra: demoExtras ? [
+      { id: '/cpu', kind: 'cpu', name: 'Örnek Ryzen', sensors: [q('Temperature', 'Core (Tctl/Tdie)', wave(i, 20, 52, 84)), q('Power', 'Package', wave(i, 12, 35, 120)),
+        ...cores.slice(0, 8).flatMap((c, n) => [q('Voltage', `Core #${n + 1} VID`, wave(i + n, 9, 1.05, 1.32)), q('Power', `Core #${n + 1} (SMU)`, wave(i + n, 9, 1, 12))])] },
+      { id: '/lpc', kind: 'board', name: 'Nuvoton NCT6799D', sensors: [q('Temperature', 'Temperature #3', 37)] }] : null };
 }
 receive({ type: 'inventory', devices: [
   { kind: 'cpu', name: 'Örnek Ryzen 8 çekirdek', fields: [{ label: 'Çekirdek', value: '8' }, { label: 'Temel hız', value: '4,5 GHz' }] },
   { kind: 'ram', name: 'Örnek DDR5-6000', fields: [{ label: 'Boyut', value: '16 GB' }, { label: 'Yuva', value: 'DIMM_A2' }] }, { kind: 'ram', name: 'Örnek DDR5-6000', fields: [{ label: 'Boyut', value: '16 GB' }, { label: 'Yuva', value: 'DIMM_B2' }] },
   { kind: 'disk', index: 0, name: 'Örnek NVMe 1TB', fields: [{ label: 'Windows sağlık durumu', value: 'Sağlıklı' }] }, { kind: 'disk', index: 1, name: 'Örnek SATA SSD', fields: [{ label: 'Windows sağlık durumu', value: 'Sağlıklı' }] }] });
+if (demoExtras) receive({ type: 'extras', state: 'on' });
 receive({ type: 'update', state: 'available', version: '1.1.0' });
 for (let i = 0; i < 120; i++) receive({ type: 'sample', data: fake(i, Date.now() - (120 - i) * 1000) });
 let step = 120;

@@ -6,7 +6,7 @@ namespace Kanko;
 record UpdateState(string Type, string State, string? Version = null, int Progress = 0, string? Message = null);
 
 /// <summary>GitHub sürümlerini denetler. İndirme ve kurulum yalnızca kullanıcı düğmeye basınca başlar.</summary>
-sealed class Updater(Action<UpdateState> report)
+sealed class Updater(Action<UpdateState> report, Action beforeRestart)
 {
     public const string Repo = "https://github.com/LibertasPopuli/Kanko-PC-Hardware";
     readonly UpdateManager _manager = new(new GithubSource(Repo, null, false));
@@ -45,6 +45,7 @@ sealed class Updater(Action<UpdateState> report)
         {
             report(new("update", "downloading", version));
             await _manager.DownloadUpdatesAsync(update, p => report(new("update", "downloading", version, p)));
+            beforeRestart(); // yardımcı süreç dosyaları kilitli tutmasın
             _manager.ApplyUpdatesAndRestart(update);
         }
         catch (Exception e)

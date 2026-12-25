@@ -13,13 +13,17 @@ sealed class MainForm : Form
     readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 17, 19) };
     readonly CancellationTokenSource _stop = new();
     readonly Updater _updater;
+    readonly ExtraSensors _extra;
     readonly string? _smoke;
+    // Kurulum klasörü güncellemede yenilendiği için veriler ayrı klasörde durur.
+    static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KankoPCHardware.Data");
     bool _started;
 
     public MainForm(string? smoke)
     {
         _smoke = smoke;
-        _updater = new(s => Post(s));
+        _extra = new(s => Post(s), DataFolder);
+        _updater = new(s => Post(s), _extra.Stop);
         Text = "Kanko PC Hardware";
         Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "app.ico"));
         BackColor = Color.FromArgb(14, 17, 19);
@@ -42,9 +46,7 @@ sealed class MainForm : Form
         base.OnLoad(e);
         try
         {
-            // Kurulum klasörü güncellemede yenilendiği için veriler ayrı klasörde durur.
-            var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KankoPCHardware.Data");
-            await _web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, data));
+            await _web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, DataFolder));
         }
         catch (Exception ex)
         {
@@ -75,9 +77,12 @@ sealed class MainForm : Form
                 new Thread(SensorLoop) { IsBackground = true, Name = "Sensors" }.Start();
                 _ = Task.Run(() => Post(new { type = "inventory", devices = Inventory.Collect() }));
                 _ = UpdateLoop();
+                if (_smoke is not null) _extra.Enable(); else _extra.StartIfEnabled();
                 if (_smoke is not null) _ = SmokeAsync(_smoke);
                 break;
             case "check": _ = _updater.CheckAsync(); break;
+            case "extras-on": _extra.Enable(); break;
+            case "extras-off": _extra.Disable(); break;
             case "install": _ = _updater.InstallAsync(); break;
             case "repo": Process.Start(new ProcessStartInfo(Updater.Repo) { UseShellExecute = true }); break;
         }
@@ -85,7 +90,7 @@ sealed class MainForm : Form
 
     void SensorLoop()
     {
-        using var hub = new SensorHub();
+        using var hub = new SensorHub(() => _extra.Current);
         hub.Read(); // hız sayaçları ilk okumada boştur
         while (!_stop.Token.WaitHandle.WaitOne(1000))
         {
@@ -106,7 +111,7 @@ sealed class MainForm : Form
 
     async Task SmokeAsync(string file)
     {
-        await Task.Delay(12000);
+        await Task.Delay(40000);
         using (var f = File.Create(file))
             await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f);
         // Boş bir pencere de "açıldı" sayılmasın: sayfadaki yazılar test tarafından denetlenir.
@@ -125,6 +130,7 @@ sealed class MainForm : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         _stop.Cancel();
+        _extra.Stop();
         base.OnFormClosing(e);
     }
 

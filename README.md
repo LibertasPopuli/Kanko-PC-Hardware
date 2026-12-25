@@ -17,7 +17,9 @@ Uygulama imzalı olmadığı için Windows "bilinmeyen yayıncı" uyarısı gös
 - Tüm sensörlerin en düşük, en yüksek ve ortalama değerleri
 - Takılı donanımın listesi
 
-Bu sürüm yalnızca okur: sürücü kurmaz, yönetici izni istemez, donanım ayarı değiştirmez. İşlemci sıcaklığı, voltajı ve gücü sürücü gerektirdiği için henüz yok.
+Uygulama yalnızca okur, donanım ayarı değiştirmez.
+
+İşlemci sıcaklığı, voltajı ve gücü ile anakart sıcaklığı isteğe bağlıdır. Açarsan [PawnIO](https://github.com/namazso/PawnIO.Setup) sürücüsü kurulur ve uygulama her açılışta yönetici izni ister. FACEIT hile koruması bu sürücüyü engelliyor.
 
 ## Geliştirme
 

@@ -1,6 +1,6 @@
 'use strict';
 const host = window.chrome?.webview;
-const app = { version: '', inventory: null, update: { state: 'checking' }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
+const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
 const send = m => host?.postMessage(m);
 const A = 'var(--a)', B = 'var(--b)';
 
@@ -29,6 +29,28 @@ const gpu = {
   total: g => pick(g, 'SmallData', 'gpu memory total'),
   fan: g => pick(g, 'Fan', 'fan'),
 };
+// İşlemci ve anakart sensörleri yalnızca kullanıcı açtıysa gelir.
+const extraOf = (x, kind) => (x.extra || []).filter(q => q.kind === kind);
+const cpuHw = x => extraOf(x, 'cpu')[0];
+const cpuTemp = x => pick(cpuHw(x), 'Temperature', 'tctl/tdie', 'tdie', 'cpu package', 'core max', 'core average');
+const cpuPower = x => pick(cpuHw(x), 'Power', 'package');
+function boardTemp(x) {
+  const parts = extraOf(x, 'board'), valid = v => v > 5 && v < 120;
+  for (const p of parts) { const v = pick(p, 'Temperature', 'motherboard', 'system'); if (valid(v)) return v; }
+  // Adları tanımlanmamış ASUS kartlarında Nuvoton NCT679x'in üçüncü girişi anakart sensörüdür.
+  const v = pick(parts.find(p => /NCT679/.test(p.name)), 'Temperature', 'temperature #3');
+  return valid(v) ? v : undefined;
+}
+function coreRows(x) {
+  const rows = new Map();
+  for (const q of cpuHw(x)?.sensors || []) {
+    const m = /^(?:CPU )?Core #(\d+)( VID| \(SMU\))?$/.exec(q.name);
+    if (!m) continue;
+    const r = rows.get(+m[1]) || {}; rows.set(+m[1], r);
+    if (q.type === 'Voltage') r.volt = q.value; else if (q.type === 'Power') r.power = q.value; else if (q.type === 'Clock') r.clock = q.value; else if (q.type === 'Temperature') r.temp = q.value;
+  }
+  return [...rows].sort((a, b) => a[0] - b[0]);
+}
 const devices = kind => (app.inventory || []).filter(d => d.kind === kind);
 const diskName = i => devices('disk').find(d => d.index === i)?.name || `Disk ${i}`;
 const field = (d, label) => d?.fields.find(f => f.label === label)?.value;
@@ -52,7 +74,7 @@ function flatten(x) {
   x.cpu.cores.forEach((c, i) => { put(cpu, 'cl' + c.id, `İş parçacığı ${i + 1}, kullanım`, c.load, '%'); put(cpu, 'cc' + c.id, `İş parçacığı ${i + 1}, saat hızı`, c.clock, 'MHz'); });
   put('Bellek', 'mu', 'Kullanılan', x.mem.used / 2 ** 30, 'GB', 1);
   put('Bellek', 'mc', 'Ayrılan (sayfa dosyası dahil)', x.mem.commitUsed / 2 ** 30, 'GB', 1);
-  for (const g of x.gpus) for (const q of g.sensors) {
+  for (const g of [...(x.extra || []), ...x.gpus]) for (const q of g.sensors) {
     const [u, d] = units[q.type] || ['', 1];
     put(g.name, q.id, `${q.name}, ${(kinds[q.type] || q.type).toLocaleLowerCase('tr')}`, q.type === 'Throughput' ? q.value / 2 ** 20 : q.value, u, d);
   }
@@ -78,21 +100,25 @@ const title = (name, sub) => [h('h1', {}, name), h('p', { class: 'sub' }, sub)];
 const cpuChart = () => chart('İşlemci kullanımı', [{ color: A, get: p => p.cpu.load }], { max: 100, format: pct });
 
 const pages = {
-  home: { name: 'Genel bakış', icon: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', build() {
+  home: { name: 'Genel bakış', icon: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', build(x0) {
     const temps = ['Normal', 'Ilık', 'Sıcak'], sub = h('p', { class: 'sub' });
-    const g = [gauge('Ekran kartı sıcaklığı', '°C', 100, [70, 84], temps), gauge('Ekran kartı gücü', 'W', 250),
-      gauge('İşlemci kullanımı', '%', 100), gauge('Bellek kullanımı', '%', 100, [80, 92])];
-    const c = [cpuChart(), chart('Ekran kartı sıcaklığı', [{ color: A, get: p => gpu.temp(gpuOf(p)) }], { max: 100, format: deg })];
+    const on = !!x0.extra, g = {
+      ...(on && { cpuT: gauge('İşlemci sıcaklığı', '°C', 100, [80, 92], temps) }), gpuT: gauge('Ekran kartı sıcaklığı', '°C', 100, [70, 84], temps),
+      ...(on && { boardT: gauge('Anakart sıcaklığı', '°C', 100, [55, 70], temps) }),
+      cpuL: gauge('İşlemci kullanımı', '%', 100), mem: gauge('Bellek kullanımı', '%', 100, [80, 92]), gpuP: gauge('Ekran kartı gücü', 'W', 250) };
+    const c = [on ? chart('İşlemci sıcaklığı', [{ color: A, get: cpuTemp }], { max: 100, format: deg }) : cpuChart(), chart('Ekran kartı sıcaklığı', [{ color: A, get: p => gpu.temp(gpuOf(p)) }], { max: 100, format: deg })];
     const disks = h('div', { class: 'stack' }), fans = h('div', { class: 'stack' }), dm = new Map(), fm = new Map();
-    return { el: [h('h1', {}, 'Genel bakış'), sub, h('div', { class: 'grid g4' }, g.map(x => x.el)), h('div', { class: 'grid g2' }, c.map(x => x.el)),
+    return { el: [h('h1', {}, 'Genel bakış'), sub, on || localStorage.getItem('hideExtras') ? null : extrasCard(true), h('div', { class: on ? 'grid g3' : 'grid g4' }, Object.values(g).map(q => q.el)), h('div', { class: 'grid g2' }, c.map(x => x.el)),
       h('div', { class: 'grid g2' }, h('div', { class: 'card' }, h('h2', {}, 'Diskler'), disks), h('div', { class: 'card' }, h('h2', {}, 'Kasa fanları'), fans))],
       set(x, hist) {
         const k = gpuOf(x), peak = Math.max(150, ...hist.map(p => gpu.power(gpuOf(p)) ?? 0));
         text(sub, `Bilgisayar ${uptime(x.uptimeMs)} süredir açık.`);
-        g[0].set(gpu.temp(k), k?.name || 'Ekran kartı bulunamadı');
-        g[1].set(gpu.power(k), k?.name, 'Anlık çekilen güç', Math.ceil(peak / 50) * 50);
-        g[2].set(x.cpu.load, devices('cpu')[0]?.name, `En hızlı çekirdek ${ghz(x.cpu.clock)}`);
-        g[3].set(x.mem.used / x.mem.total * 100, `${bytes(x.mem.total)} toplam`, `${bytes(x.mem.used)} kullanılıyor`);
+        g.cpuT?.set(cpuTemp(x), devices('cpu')[0]?.name);
+        g.boardT?.set(boardTemp(x), devices('board')[0]?.name);
+        g.gpuT.set(gpu.temp(k), k?.name || 'Ekran kartı bulunamadı');
+        g.gpuP.set(gpu.power(k), k?.name, 'Anlık çekilen güç', Math.ceil(peak / 50) * 50);
+        g.cpuL.set(x.cpu.load, devices('cpu')[0]?.name, `En hızlı çekirdek ${ghz(x.cpu.clock)}`);
+        g.mem.set(x.mem.used / x.mem.total * 100, `${bytes(x.mem.total)} toplam`, `${bytes(x.mem.used)} kullanılıyor`);
         c.forEach(q => q.set(hist));
         for (const v of x.volumes) {
           if (!dm.has(v.letter)) { const m = meter(`${v.letter} ${v.label}`); dm.set(v.letter, m); disks.append(m.el); }
@@ -107,13 +133,17 @@ const pages = {
       } };
   } },
   cpu: { name: 'İşlemci', icon: 'M7 7h10v10H7zM10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3', build(x) {
-    const st = stats({ load: 'Kullanım', clock: 'En hızlı çekirdek', up: 'Açık kalma süresi' }), c = cpuChart();
+    const on = !!x.extra, st = stats({ ...(on && { temp: 'Sıcaklık', power: 'Güç' }), load: 'Kullanım', clock: 'En hızlı çekirdek', up: 'Açık kalma süresi' });
+    const c = [cpuChart(), ...(on ? [chart('Sıcaklık', [{ color: A, get: cpuTemp }], { max: 100, format: deg }), chart('Güç', [{ color: A, get: cpuPower }], { min: 100, format: watt })] : [])];
+    const cores = coreRows(x).map(([n]) => { const t = stats({ volt: 'İstenen voltaj', power: 'Güç' }); return { n, el: h('div', {}, h('b', {}, `Çekirdek ${n}`), t.el), set: t.set }; });
     const m = x.cpu.cores.map((_, i) => meter(`İş parç. ${i + 1}`));
-    return { el: [...title('İşlemci', devices('cpu')[0]?.name || ''), h('div', { class: 'grid' }, h('div', { class: 'card' }, st.el), c.el,
-      h('div', { class: 'card' }, h('h2', {}, 'İş parçacıkları'), h('div', { class: 'cores' }, m.map(q => q.el))),
-      h('div', { class: 'card' }, h('h2', {}, 'Sıcaklık, voltaj ve güç'), h('p', { class: 'note' }, 'Bu değerler ayrı bir sürücü gerektirdiği için ilk sürümde yok. Sonraki sürümde isteğe bağlı olarak eklenecek.')))],
+    return { el: [...title('İşlemci', devices('cpu')[0]?.name || ''), h('div', { class: 'grid' }, h('div', { class: 'card' }, st.el), c.map(q => q.el),
+      on ? cores.length ? h('div', { class: 'card' }, h('h2', {}, 'Çekirdek voltajı ve gücü'), h('div', { class: 'fans' }, cores.map(q => q.el))) : null : extrasCard(),
+      h('div', { class: 'card' }, h('h2', {}, 'İş parçacıkları'), h('div', { class: 'cores' }, m.map(q => q.el))))],
       set(y, hist) {
-        st.set({ load: pct(y.cpu.load), clock: ghz(y.cpu.clock), up: uptime(y.uptimeMs) }); c.set(hist);
+        st.set({ ...(on && { temp: deg(cpuTemp(y)), power: watt(cpuPower(y)) }), load: pct(y.cpu.load), clock: ghz(y.cpu.clock), up: uptime(y.uptimeMs) });
+        c.forEach(q => q.set(hist));
+        const now = new Map(coreRows(y)); cores.forEach(q => { const r = now.get(q.n); if (r) q.set({ volt: volt(r.volt), power: unit(null, 'W', 1)(r.power) }); });
         y.cpu.cores.forEach((q, i) => m[i]?.set(q.load, `${pct(q.load)}  ${ghz(q.clock)}`));
       } };
   } },
@@ -187,10 +217,10 @@ const pages = {
     if (!app.inventory) return { el: [...title('Donanım', 'Donanım listesi hazırlanıyor…')], set() {} };
     return { el: [...title('Donanım', 'Bu bilgisayarda takılı parçalar'), ...Object.entries(names).filter(([k]) => devices(k).length).map(([k, n]) => [h('h2', {}, n), h('div', { class: 'grid g2' }, devices(k).map(card))]).flat()], set() {} };
   } },
-  about: { name: 'Güncelleme', icon: 'M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5', build() {
+  about: { name: 'Ayarlar', icon: 'M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5', build() {
     const msg = h('p', { class: 'note' }), check = h('button', { class: 'btn', onclick: () => send('check') }, 'Güncelleme denetle'), go = h('button', { class: 'btn main', onclick: () => send('install') }, 'İndir ve yeniden başlat');
-    return { el: [...title('Güncelleme', `Yüklü sürüm: ${app.version || 'örnek'}`), h('div', { class: 'grid' }, h('div', { class: 'card' }, msg, h('div', { class: 'actions' }, go, check)),
-      h('div', { class: 'card' }, h('h2', {}, 'Uygulama hakkında'), h('p', { class: 'note' }, 'Bu sürüm donanımı yalnızca okur; hiçbir ayarı değiştirmez, sürücü kurmaz ve yönetici izni istemez. İnternete yalnızca güncelleme denetlemek için bağlanır.'), h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => send('repo') }, 'GitHub sayfasını aç'))))],
+    return { el: [...title('Ayarlar', `Yüklü sürüm: ${app.version || 'örnek'}`), h('div', { class: 'grid' }, h('div', { class: 'card' }, h('h2', {}, 'Güncelleme'), msg, h('div', { class: 'actions' }, go, check)), extrasCard(),
+      h('div', { class: 'card' }, h('h2', {}, 'Uygulama hakkında'), h('p', { class: 'note' }, 'Uygulama donanımı yalnızca okur, hiçbir ayarı değiştirmez. İnternete yalnızca güncellemeler ve sürücü kurulumu için bağlanır.'), h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => send('repo') }, 'GitHub sayfasını aç'))))],
       set() {
         const u = app.update;
         text(msg, updateText(u)); go.hidden = !['available', 'downloading'].includes(u.state); go.disabled = u.state === 'downloading';
@@ -199,6 +229,18 @@ const pages = {
   } },
 };
 function card(d) { return h('div', { class: 'card device' }, h('h2', {}, d.name), h('dl', {}, d.fields.map(f => [h('dt', {}, f.label), h('dd', {}, f.value)]).flat())); }
+function extrasCard(home) {
+  const later = () => { localStorage.setItem('hideExtras', '1'); send('extras-off'); app.view = null; draw(); };
+  const { state, message } = app.extras, busy = state === 'starting' || state === 'installing', on = state === 'on';
+  const status = { starting: 'Yönetici izni bekleniyor…', installing: 'PawnIO sürücüsü indirilip kuruluyor…', on: 'Açık. Sensörler okunuyor.' }[state] || message;
+  return h('div', { class: 'card extras' }, h('h2', {}, 'İşlemci ve anakart sensörleri'),
+    status ? h('p', { class: 'status', role: 'status' }, status) : null,
+    h('p', { class: 'note' }, 'İşlemci sıcaklığı, voltajı ve gücü ile anakart sıcaklığını gösterir. İlk açılışta PawnIO sürücüsünü kurar ve uygulama her açıldığında yönetici izni ister.'),
+    h('p', { class: 'note' }, 'FACEIT hile koruması bu sürücüyü engelliyor. FACEIT oynuyorsan açma. Sürücüyü sonradan Windows Ayarları, Uygulamalar bölümünden kaldırabilirsin.'),
+    h('div', { class: 'actions' }, on ? h('button', { class: 'btn', onclick: () => send('extras-off') }, 'Kapat')
+      : h('button', { class: 'btn main', disabled: busy, onclick: () => send('extras-on') }, message ? 'Tekrar dene' : 'Sensörleri aç'),
+      home && !busy ? h('button', { class: 'btn', onclick: later }, 'Ana sayfada gösterme') : message && !on ? h('button', { class: 'btn', onclick: () => send('extras-off') }, 'Kapalı kalsın') : null));
+}
 function updateText(u) {
   return u.message || { checking: 'Güncelleme denetleniyor…', current: 'En güncel sürümü kullanıyorsun.', available: `Sürüm ${u.version} hazır.`, downloading: `Sürüm ${u.version} indiriliyor, %${u.progress}` }[u.state] || '';
 }
@@ -221,7 +263,7 @@ function open(k) {
 }
 // Sayfa yalnızca donanım yapısı değişince baştan kurulur; aksi halde değerler yerinde güncellenir.
 function shapeOf(x) {
-  const base = [app.page, !!app.inventory, x.cpu.cores.length, x.gpus.map(g => g.id), x.disks.map(d => d.index), x.volumes.map(v => v.letter), x.net.map(n => n.id), !!x.fans];
+  const base = [app.page, !!app.inventory, x.cpu.cores.length, x.gpus.map(g => g.id), x.disks.map(d => d.index), x.volumes.map(v => v.letter), x.net.map(n => n.id), !!x.fans, !!x.extra, app.extras];
   if (app.page === 'sensors') base.push(flatten(x).map(q => q.id));
   return JSON.stringify(base);
 }
@@ -232,7 +274,7 @@ function draw() {
   if (!app.view || shape !== app.shape) {
     document.getElementById('tip').hidden = true;
     app.view = pages[app.page].build(x); app.shape = shape;
-    page.replaceChildren(...app.view.el);
+    page.replaceChildren(...app.view.el.filter(Boolean));
   }
   app.view.set(x, app.history);
 }
@@ -243,6 +285,7 @@ function receive(m) {
     if (!document.hidden) draw();
   } else if (m.type === 'inventory') { app.inventory = m.devices; draw(); }
   else if (m.type === 'app') { app.version = m.version; text(document.getElementById('foot'), `Sürüm ${m.version}`); }
+  else if (m.type === 'extras') { app.extras = m; draw(); }
   else if (m.type === 'update') { app.update = m; banner(); if (app.page === 'about') draw(); }
 }
 nav(); draw();

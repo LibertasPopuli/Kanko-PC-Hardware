@@ -14,6 +14,9 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // Yönetici izniyle açılan yardımcı süreç; arayüz ve güncelleme sistemiyle işi yoktur.
+        if (args is ["--sensors", var pipe]) return ExtraSensorsHelper.Run(pipe);
+
         // Kurulum ve güncelleme olaylarını Velopack karşılar; her şeyden önce çalışmalı.
         VelopackApp.Build().Run();
 

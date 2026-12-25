@@ -10,10 +10,10 @@ record DiskSample(int Index, double Read, double Write, double Active, int? Temp
 record VolumeSample(string Letter, string Label, long Used, long Total);
 record NetSample(string Id, string Name, string Device, double Down, double Up, long LinkSpeed);
 record Sample(long Time, long UptimeMs, CpuSample Cpu, MemSample Mem, List<GpuSample> Gpus, List<DiskSample> Disks,
-    List<VolumeSample> Volumes, List<NetSample> Net, FanSample? Fans);
+    List<VolumeSample> Volumes, List<NetSample> Net, FanSample? Fans, List<HwSample>? Extra);
 
 /// <summary>
-/// Bütün okuyucuları bir araya getirir. Hiçbiri çekirdek sürücüsü yüklemez,
+/// Bütün okuyucuları bir araya getirir. Buradakilerin hiçbiri çekirdek sürücüsü yüklemez,
 /// yönetici izni istemez veya donanım ayarı değiştirmez.
 /// </summary>
 sealed class SensorHub : IDisposable
@@ -24,8 +24,11 @@ sealed class SensorHub : IDisposable
     readonly ArcticFans _fans = new();
     readonly Dictionary<string, (long Rx, long Tx, long At)> _net = [];
 
-    public SensorHub()
+    readonly Func<List<HwSample>?>? _extra;
+
+    public SensorHub(Func<List<HwSample>?>? extra = null)
     {
+        _extra = extra;
         try
         {
             _pdh = new PdhQuery();
@@ -50,7 +53,7 @@ sealed class SensorHub : IDisposable
             Log.Try("Disk", [], ReadDisks),
             Log.Try("Birimler", [], ReadVolumes),
             Log.Try("Ağ", [], ReadNetwork),
-            _fans.Current);
+            _fans.Current, _extra?.Invoke());
     }
 
     CpuSample ReadCpu()
