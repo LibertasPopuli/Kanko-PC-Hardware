@@ -47,7 +47,7 @@ jobs:
           if (Get-Process KankoPCHardware -ErrorAction SilentlyContinue) { throw 'Yardımcı süreç kapanmadı' }
       - name: FPS sayacını sabit 50 karelik bir programla dene
         run: |
-          dotnet build test/PresentTest -c Release -o presenttest
+          dotnet build tools/PresentTest -c Release -o presenttest
           New-Item -ItemType Directory test-sonuc -Force | Out-Null
           $game = Start-Process presenttest/PresentTest.exe -PassThru
           $p = Start-Process publish/KankoPCHardware.exe -ArgumentList '--fps-test',"$pwd\test-sonuc\fps.txt" -PassThru
