@@ -10,11 +10,11 @@ using Microsoft.Win32;
 namespace Kanko.Sensors;
 
 record HwSample(string Id, string Kind, string Name, List<GpuSensor> Sensors);
-record ExtraMessage(string State, List<HwSample>? Hardware = null, string? Message = null);
+record ExtraMessage(string State, List<HwSample>? Hardware = null, string? Message = null, Dictionary<int, double>? Fps = null);
 record ExtraState(string Type, string State, string? Message = null);
 
 /// <summary>
-/// İşlemci ve anakart sensörleri PawnIO sürücüsü ve yönetici izni ister. Ana uygulama izinsiz çalışmaya devam eder;
+/// İşlemci ve anakart sensörleri PawnIO sürücüsü ve yönetici izni, FPS ise yalnızca yönetici izni ister. Ana uygulama izinsiz çalışmaya devam eder;
 /// yalnızca okuma yapan ayrı bir yardımcı süreç açılır ve değerleri tek yönlü bir boru üzerinden gönderir.
 /// </summary>
 sealed class ExtraSensors(Action<ExtraState> report, string dataFolder)
@@ -24,27 +24,50 @@ sealed class ExtraSensors(Action<ExtraState> report, string dataFolder)
     NamedPipeServerStream? _pipe;
     Process? _process;
     volatile List<HwSample>? _current;
+    volatile Dictionary<int, double>? _fps;
+    readonly Lock _applying = new();
+    bool _wantFps, _tried, _runHardware, _runFps;
 
     public List<HwSample>? Current => _current;
+    /// <summary>Süreç numarasına göre kare hızı; FPS okunmuyorsa boştur.</summary>
+    public Dictionary<int, double>? Fps => _fps;
+    bool WantHardware => File.Exists(_flag);
 
-    public void StartIfEnabled()
+    /// <summary>İstenenle çalışan farklıysa yardımcı süreci yeni görevlerle başlatır ya da kapatır.</summary>
+    /// <param name="retry">İzin reddedildikten sonra yalnızca kullanıcı isterse yeniden sorulur.</param>
+    public void Apply(bool wantFps, bool retry = false) => Task.Run(() =>
     {
-        if (File.Exists(_flag)) Start();
-        else Report("off");
-    }
+        lock (_applying)
+        {
+            _wantFps = wantFps;
+            var hardware = WantHardware;
+            bool running;
+            lock (_lock) running = _pipe is not null;
+            // FPS'ten vazgeçmek için süreci yeniden açıp tekrar izin istemeye değmez.
+            var same = hardware == _runHardware && (wantFps == _runFps || running && hardware && !wantFps);
+            if (!(_tried && same && (running || !retry)))
+            {
+                Stop();
+                _tried = true;
+                (_runHardware, _runFps) = (hardware, wantFps);
+                if (hardware || wantFps) Start(hardware, wantFps);
+            }
+            if (!hardware) Report("extras", "off");
+            if (!wantFps) Report("fps", "off");
+        }
+    });
 
     public void Enable()
     {
         Directory.CreateDirectory(dataFolder);
         File.WriteAllText(_flag, "");
-        Start();
+        Apply(_wantFps, true);
     }
 
     public void Disable()
     {
         File.Delete(_flag);
-        Stop();
-        Report("off");
+        Apply(_wantFps);
     }
 
     /// <summary>Boruyu kapatır; yardımcı süreç bunu en geç bir saniyede fark edip kapanır.</summary>
@@ -60,11 +83,12 @@ sealed class ExtraSensors(Action<ExtraState> report, string dataFolder)
             _process = null;
         }
         _current = null;
+        _fps = null;
         try { process?.WaitForExit(5000); }
         catch (Exception) { Thread.Sleep(2500); } // yükseltilmiş süreci beklemeye iznimiz olmayabilir
     }
 
-    void Start()
+    void Start(bool hardware, bool fps)
     {
         NamedPipeServerStream pipe;
         var name = "Kanko." + Guid.NewGuid().ToString("N");
@@ -73,16 +97,16 @@ sealed class ExtraSensors(Action<ExtraState> report, string dataFolder)
             if (_pipe is not null) return;
             _pipe = pipe = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         }
-        Report("starting");
-        _ = Task.Run(() => Listen(pipe, name));
+        ReportRunning(hardware, fps, "starting");
+        _ = Task.Run(() => Listen(pipe, name, hardware, fps));
     }
 
-    async Task Listen(NamedPipeServerStream pipe, string name)
+    async Task Listen(NamedPipeServerStream pipe, string name, bool hardware, bool fps)
     {
         string state = "error", message = "Sensörlerle bağlantı koptu. Tekrar deneyebilirsin.";
         try
         {
-            var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["--sensors", name]) { UseShellExecute = true, Verb = "runas" });
+            var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["--sensors", name, (hardware ? "hw" : "") + (fps ? "fps" : "")]) { UseShellExecute = true, Verb = "runas" });
             lock (_lock) if (_pipe == pipe) _process = process;
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 await pipe.WaitForConnectionAsync(timeout.Token);
@@ -93,7 +117,8 @@ sealed class ExtraSensors(Action<ExtraState> report, string dataFolder)
                 var m = JsonSerializer.Deserialize<ExtraMessage>(line, Program.Json)!;
                 if (m.State == "error") { message = m.Message ?? message; break; }
                 if (m.Hardware is not null && Active(pipe)) _current = m.Hardware;
-                if (m.State != last && Active(pipe)) Report(last = m.State);
+                if (m.Fps is not null && Active(pipe)) _fps = m.Fps;
+                if (m.State != last && Active(pipe)) ReportRunning(hardware, fps, last = m.State);
             }
         }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223)
@@ -105,11 +130,16 @@ sealed class ExtraSensors(Action<ExtraState> report, string dataFolder)
 
         if (!Active(pipe)) return; // bilerek kapatıldı
         Stop();
-        Report(state, message);
+        ReportRunning(hardware, fps, state, message);
     }
 
     bool Active(NamedPipeServerStream pipe) { lock (_lock) return _pipe == pipe; }
-    void Report(string state, string? message = null) => report(new("extras", state, message));
+    void Report(string type, string state, string? message = null) => report(new(type, state, message));
+    void ReportRunning(bool hardware, bool fps, string state, string? message = null)
+    {
+        if (hardware) Report("extras", state, message);
+        if (fps) Report("fps", state, message);
+    }
 }
 
 /// <summary>Yönetici izniyle çalışan taraf. Donanıma ayar yazmaz ve ana uygulamadan komut almaz.</summary>
@@ -119,7 +149,7 @@ static class ExtraSensorsHelper
     const string DriverUrl = "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe";
     const string DriverSha256 = "1F519A22E47187F70A1379A48CA604981C4FCF694F4E65B734AAA74A9FBA3032";
 
-    public static int Run(string pipeName)
+    public static int Run(string pipeName, string features)
     {
         using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
         try { pipe.Connect(10000); }
@@ -129,12 +159,13 @@ static class ExtraSensorsHelper
 
         try
         {
-            if (!DriverInstalled())
+            bool hardware = features.Contains("hw"), fps = features.Contains("fps");
+            if (hardware && !DriverInstalled())
             {
                 Send(new("installing"));
                 InstallDriver();
             }
-            Read(Send);
+            Read(Send, hardware, fps);
         }
         catch (IOException) when (!pipe.IsConnected) { } // ana uygulama kapandı
         catch (Exception e)
@@ -146,9 +177,10 @@ static class ExtraSensorsHelper
         return 0;
     }
 
-    static void Read(Action<ExtraMessage> send)
+    static void Read(Action<ExtraMessage> send, bool hardware, bool fps)
     {
-        var computer = new Computer { IsCpuEnabled = true, IsMotherboardEnabled = true };
+        using var counter = fps ? new FpsCounter() : null;
+        var computer = new Computer { IsCpuEnabled = hardware, IsMotherboardEnabled = hardware };
         computer.Open();
         try
         {
@@ -168,7 +200,7 @@ static class ExtraSensorsHelper
                             .Select(s => new GpuSensor(s.Identifier.ToString(), s.SensorType.ToString(), s.Name, s.Value!.Value))]));
                     }
                 }
-                send(new("on", list));
+                send(new("on", hardware ? list : null, Fps: counter?.Read()));
                 Thread.Sleep(1000);
             }
         }

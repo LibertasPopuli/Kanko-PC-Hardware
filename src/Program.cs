@@ -15,7 +15,8 @@ static class Program
     static int Main(string[] args)
     {
         // Yönetici izniyle açılan yardımcı süreç; arayüz ve güncelleme sistemiyle işi yoktur.
-        if (args is ["--sensors", var pipe]) return ExtraSensorsHelper.Run(pipe);
+        if (args is ["--sensors", var pipe, var features]) return ExtraSensorsHelper.Run(pipe, features);
+        if (args is ["--fps-test", var fpsFile]) return FpsTest(fpsFile);
 
         // Kurulum ve güncelleme olaylarını Velopack karşılar; her şeyden önce çalışmalı.
         VelopackApp.Build().OnBeforeUninstallFastCallback(_ => Settings.Autostart = false).Run();
@@ -40,6 +41,19 @@ static class Program
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
 
+    /// <summary>Otomatik test: birkaç saniye kare sayar, süreç numarasına göre sonuçları yazar.</summary>
+    static int FpsTest(string file)
+    {
+        try
+        {
+            using var counter = new FpsCounter();
+            Thread.Sleep(6000);
+            File.WriteAllLines(file, counter.Read().Select(x => $"{x.Key} {x.Value:0}"));
+            return 0;
+        }
+        catch (Exception e) { File.WriteAllText(file + ".error.txt", e.ToString()); return 1; }
+    }
+
     static void TestLogic()
     {
         static void Check(bool ok, string what) { if (!ok) throw new Exception("Sınama başarısız: " + what); }
@@ -62,6 +76,13 @@ static class Program
         Check(t.Active == "ozel", "eklenen oyun");
         t.Scan(off, [], now + 5000); t.Scan(off, [], now + 10_000);
         Check(t.Reports.Count == 1, "kısa oturum kaydedilmemeli");
+
+        Check(Math.Abs(FpsCounter.Rate([.. Enumerable.Range(0, 145).Select(i => i * 1000 / 144.0)]) - 144) < 0.01, "FPS hesabı");
+        var s = new Sample(0, 0, new(40, 5000, []), new(16L << 30, 32L << 30, 0, 0), [], [], [new("C:", "", 95, 100)], [], new([900, 0], [40, 40]), null);
+        var cat = Widgets.WidgetData.Catalog(s, KeyValues.From(s), [new("Razer Fare", "mouse", 15, false, true)], i => "Disk", i => "Arka");
+        var cells = Widgets.WidgetData.Cells(cat, ["fps", "cpuLoad", "cpuTemp", "mem", "memGb", "vol:C:", "fan:0", "bat:Razer Fare", "yok"]);
+        Check(string.Join("|", cells.Select(c => c.Label + "=" + string.Join(",", c.Values.Select(v => v.Value + v.Level)))) ==
+            "FPS=–0|İşlemci=%400|Bellek=%500,16,0 GB0|C: disk=%951|Arka=900 RPM0|Fare=%151", "gösterge içeriği");
 
         var q = Batteries.RazerRequest(0x80);
         Check(q.Length == 91 && q[89] == (0x02 ^ 0x07 ^ 0x80), "Razer sağlama toplamı");

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Kanko;
 
 record Stat(double Average, double Max);
-record GameReport(string Game, long Start, int Seconds, Stat? GpuTemp, Stat? GpuPower, Stat? GpuLoad, Stat? CpuTemp, Stat CpuLoad, Stat MemUsedGb, double? GpuWh);
+record GameReport(string Game, long Start, int Seconds, Stat? GpuTemp, Stat? GpuPower, Stat? GpuLoad, Stat? CpuTemp, Stat CpuLoad, Stat MemUsedGb, double? GpuWh, Stat? Fps = null);
 
 /// <summary>
 /// Oyunları yalnızca çalışan süreçlerin adına bakarak tanır. Oyun sürecini açmaz, belleğine bakmaz, içine bir şey eklemez.
@@ -63,7 +63,7 @@ sealed class GameTracker(string? file, Action<GameReport?> changed)
             {
                 _process = Known.Keys.Concat(custom).FirstOrDefault(running.Contains);
                 if (_process is null) return;
-                _acc = [.. Enumerable.Range(0, 6).Select(_ => new Acc())];
+                _acc = [.. Enumerable.Range(0, 7).Select(_ => new Acc())];
                 _start = _last = now;
                 _missing = 0;
                 _wattSeconds = 0;
@@ -77,7 +77,7 @@ sealed class GameTracker(string? file, Action<GameReport?> changed)
         lock (_lock)
         {
             if (_process is null || _missing > 0) return;
-            double?[] values = [v.GpuTemp, v.GpuPower, v.GpuLoad, v.CpuTemp, v.CpuLoad, v.MemUsedGb];
+            double?[] values = [v.GpuTemp, v.GpuPower, v.GpuLoad, v.CpuTemp, v.CpuLoad, v.MemUsedGb, v.Fps];
             for (var i = 0; i < values.Length; i++) _acc[i].Add(values[i]);
             // Uyku gibi uzun boşluklarda enerji eklenmez.
             if (v.GpuPower is { } w && now - _last < 5000) _wattSeconds += w * (now - _last) / 1000.0;
@@ -113,7 +113,7 @@ sealed class GameTracker(string? file, Action<GameReport?> changed)
         _process = null;
         var seconds = (int)((_last - _start) / 1000);
         if (seconds < MinSeconds || _acc[4].Get() is not { } cpu || _acc[5].Get() is not { } mem) return null;
-        var r = new GameReport(name, _start, seconds, _acc[0].Get(), _acc[1].Get(), _acc[2].Get(), _acc[3].Get(), cpu, mem, _acc[1].N > 0 ? _wattSeconds / 3600 : null);
+        var r = new GameReport(name, _start, seconds, _acc[0].Get(), _acc[1].Get(), _acc[2].Get(), _acc[3].Get(), cpu, mem, _acc[1].N > 0 ? _wattSeconds / 3600 : null, _acc[6].Get());
         _reports.Insert(0, r);
         if (_reports.Count > Keep) _reports.RemoveRange(Keep, _reports.Count - Keep);
         if (file is not null) Settings.SaveJson(file, _reports);
@@ -125,6 +125,7 @@ sealed class GameTracker(string? file, Action<GameReport?> changed)
         var parts = new List<string> { r.Seconds >= 3600 ? $"{r.Seconds / 3600} sa {r.Seconds % 3600 / 60} dk" : $"{r.Seconds / 60} dk" };
         if (r.GpuTemp is { } t) parts.Add($"ekran kartı en fazla {t.Max:0} °C");
         if (r.GpuPower is { } p) parts.Add($"ortalama {p.Average:0} W");
+        if (r.Fps is { } f) parts.Add($"ortalama {f.Average:0} FPS");
         return string.Join(", ", parts);
     }
 }

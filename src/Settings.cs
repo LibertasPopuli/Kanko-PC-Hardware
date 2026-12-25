@@ -14,6 +14,18 @@ sealed class Settings
     public int? MiniX { get; set; }
     public int? MiniY { get; set; }
     public List<string> Games { get; set; } = [];
+    // Listeler başka iş parçacıklarından okunur; yerinde değiştirilmez, yenisiyle değiştirilir.
+    public List<string> MiniItems { get; set; } = ["cpuTemp", "cpuLoad", "gpuTemp", "gpuLoad", "gpuPower", "mem", "memGb"];
+    public bool Island { get; set; }
+    public List<string> IslandSmall { get; set; } = ["cpuLoad", "gpuTemp"];
+    public List<string> IslandBig { get; set; } = ["cpuTemp", "cpuLoad", "gpuTemp", "gpuLoad", "gpuPower", "mem", "netDown", "vol:C:"];
+    public bool IslandHide { get; set; }
+    public bool IslandHideFullscreen { get; set; } = true;
+    public string? IslandScreen { get; set; }
+    public Dictionary<int, string> FanNames { get; set; } = [];
+
+    public string FanName(int i) => FanNames.GetValueOrDefault(i) ?? $"Fan {i + 1}";
+    public bool WantsFps => Mini && MiniItems.Contains("fps") || Island && (IslandSmall.Contains("fps") || IslandBig.Contains("fps"));
 
     static string File => Path.Combine(DataFolder, "settings.json");
 

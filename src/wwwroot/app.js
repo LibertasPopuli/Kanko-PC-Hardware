@@ -1,6 +1,6 @@
 'use strict';
 const host = window.chrome?.webview;
-const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, battery: [], reports: { items: [] }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
+const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, widgets: [], fps: { state: 'off' }, battery: [], reports: { items: [] }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
 const send = m => host?.postMessage(m);
 const A = 'var(--a)', B = 'var(--b)';
 
@@ -55,7 +55,7 @@ function coreRows(x) {
 const devices = kind => (app.inventory || []).filter(d => d.kind === kind);
 const diskName = i => devices('disk').find(d => d.index === i)?.name || `Disk ${i}`;
 const field = (d, label) => d?.fields.find(f => f.label === label)?.value;
-const fanName = i => localStorage.getItem('fan' + i) || `Fan ${i + 1}`;
+const fanName = i => app.settings.fanNames?.[i] || `Fan ${i + 1}`;
 const volt = v => v === undefined ? '–' : fmt(v, 3) + ' V';
 const unit = (f, u, d) => v => v === undefined ? '–' : `${fmt(f ? f(v) : v, d)} ${u}`;
 const deg = unit(null, '°C'), pct = v => v === undefined ? '–' : '%' + fmt(v), ghz = unit(v => v / 1000, 'GHz', 2), watt = unit(null, 'W', 0);
@@ -187,7 +187,7 @@ const pages = {
   fans: { name: 'Fanlar', icon: 'M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M12 10c-3-7 5-8 4-3-.5 2-2 3-4 3M14 12c7-3 8 5 3 4-2-.5-3-2-3-4M12 14c3 7-5 8-4 3 .5-2 2-3 4-3M10 12c-7 3-8-5-3-4 2 .5 3 2 3 4', build(x) {
     if (!x.fans) return { el: [...title('Fanlar', ''), h('div', { class: 'card' }, h('p', { class: 'note' }, 'Bu sürüm, ARCTIC 10 kanallı USB fan kontrolcüsüne bağlı fanları gösterir. Kontrolcü bulunamadı. Takılıysa USB kablosunu ve SATA gücünü kontrol et, uygulama cihazı birkaç saniyede bir yeniden arar.'))], set() {} };
     const f = x.fans.rpm.map((_, i) => {
-      const input = h('input', { value: fanName(i), maxlength: 24, 'aria-label': `Kanal ${i + 1} adı`, spellcheck: 'false', onchange: e => { const v = e.target.value.trim(); v ? localStorage.setItem('fan' + i, v) : localStorage.removeItem('fan' + i); e.target.value = fanName(i); },
+      const input = h('input', { value: fanName(i), maxlength: 24, 'aria-label': `Kanal ${i + 1} adı`, spellcheck: 'false', id: 'fan-' + i, onchange: e => { const v = e.target.value.trim(); send(`fan-name:${i}:${v}`); e.target.value = v || `Fan ${i + 1}`; },
         onkeydown: e => { if (e.key === 'Enter') e.target.blur(); } });
       const rpm = h('div', { class: 'v' }), m = meter(`Kanal ${i + 1}`);
       return { el: h('div', { class: 'card fan' }, input, h('div', { class: 'stat' }, rpm), m.el), set(r, p) { text(rpm, r ? `${fmt(r)} RPM` : 'Dönmüyor'); m.set(p, pct(p)); } };
@@ -232,7 +232,10 @@ const pages = {
       h('div', { class: 'card' }, h('h2', {}, 'Çalışma şekli'),
         toggle('tray', 'Tepside çalış', 'Pencereyi kapatınca uygulama saatin yanındaki simgede çalışmaya devam eder.'),
         toggle('autostart', 'Windows ile birlikte aç', v.tray ? 'Bilgisayar açılınca tepside sessizce başlar.' : 'Bilgisayar açılınca pencere de açılır. Sessiz başlaması için tepside çalışmayı da aç.'),
-        toggle('mini', 'Mini pencere', 'Hep üstte duran küçük gösterge. Sürükleyip istediğin monitöre koyabilirsin, çift tıklayınca bu pencere açılır.')),
+        toggle('mini', 'Mini pencere', 'Hep üstte duran küçük gösterge. Sürükleyip istediğin monitöre koyabilirsin, çift tıklayınca bu pencere açılır.'),
+        v.mini ? h('div', { class: 'panel' }, h('h3', {}, 'Mini pencerede görünenler'), itemPicker([['mini', 'Göster', v.miniItems]]), fpsStatus(v.miniItems)) : null,
+        toggle('island', 'Ada', 'Ekranın üst ortasında durur, fareyi üzerine götürünce büyür. Küçükken altındaki pencereye tıklamanı engellemez.'),
+        v.island ? islandPanel(v) : null),
       extrasCard(),
       h('div', { class: 'card' }, h('h2', {}, 'Oyunlar ve cihazlar'),
         toggle('report', 'Oyun raporu', 'Oyunları yalnızca çalışan programların adından tanır, oyuna hiçbir şekilde dokunmaz.'),
@@ -253,6 +256,39 @@ function toggle(key, name, info) {
   return h('div', { class: 'toggle' }, h('div', {}, h('div', { class: 'name', id: 't-' + key }, name), h('div', { class: 'info' }, info)),
     h('button', { class: 'switch', role: 'switch', id: 's-' + key, 'aria-checked': String(on), 'aria-labelledby': 't-' + key, onclick: () => send(`set:${key}:${on ? 0 : 1}`) }));
 }
+// lists: [[liste adı, sütun başlığı, seçili anahtarlar, en çok]]
+function itemPicker(lists) {
+  const names = { fps: 'Oyun', cpu: 'İşlemci', gpu: 'Ekran kartı', mem: 'Bellek', board: 'Anakart', net: 'İnternet', vol: 'Disk doluluğu', disk: 'Disk sıcaklığı', fan: 'Fanlar', bat: 'Piller' };
+  const groups = new Map();
+  for (const w of app.widgets) groups.set(w.group, [...(groups.get(w.group) || []), w]);
+  if (!groups.size) return h('p', { class: 'info' }, 'Değerler hazırlanıyor…');
+  const off = w => w.key !== 'fps' && w.note && app.extras.state !== 'on';
+  return h('div', { class: 'picker' }, [...groups].map(([g, items]) => h('div', { class: 'pick' },
+    h('div', { class: 'pickrow pickhead' }, h('span', {}, names[g] || g), lists.length > 1 ? lists.map(l => h('span', { class: 'col' }, l[1])) : null),
+    items.map(w => {
+      const boxes = lists.map(([list, col, chosen, max]) => {
+        const on = chosen.includes(w.key);
+        return h('input', { type: 'checkbox', id: `i-${list}-${w.key}`, checked: on, disabled: !on && max && chosen.length >= max, 'aria-label': `${w.name}, ${col}`, onchange: e => send(`item:${list}:${e.target.checked ? 1 : 0}:${w.key}`) });
+      });
+      const name = h('span', {}, w.name, off(w) || w.key === 'fps' ? h('small', {}, w.note) : null);
+      return lists.length > 1 ? h('div', { class: 'pickrow' }, name, boxes.map(b => h('span', { class: 'col' }, b))) : h('label', { class: 'pickrow one' }, boxes[0], name);
+    }))));
+}
+function fpsStatus(...lists) {
+  if (!lists.some(l => l.includes('fps'))) return null;
+  const { state, message } = app.fps;
+  const line = state === 'on' ? 'FPS okunuyor. Oyun öndeyken görünür; Vulkan ve OpenGL oyunlarında çıkmayabilir.' : state === 'starting' ? 'FPS için yönetici izni bekleniyor…' : message || 'FPS başlatılıyor…';
+  return h('div', { class: 'fpsline' }, h('p', { class: 'info', role: 'status' }, line), message ? h('button', { class: 'btn', onclick: () => send('fps-retry') }, 'Tekrar dene') : null);
+}
+function islandPanel(v) {
+  const pick = h('select', { id: 'screen', onchange: e => send('island-screen:' + e.target.value) }, v.screens.map(q => h('option', { value: q.id, selected: q.id === v.islandScreen }, q.name)));
+  return h('div', { class: 'panel' }, h('h3', {}, 'Ada seçenekleri'),
+    v.screens.length > 1 ? h('label', { class: 'field' }, 'Hangi ekranda dursun', pick) : null,
+    toggle('islandHide', 'Boştayken gizle', 'Fareyi ekranın üst ortasına değdirince açılır.'),
+    toggle('islandHideFullscreen', 'Tam ekranda gizle', 'Oyun ya da video ekranı kaplarken görünmez. Oyunda FPS görmek istiyorsan kapat.'),
+    h('h3', {}, 'Adada görünenler'), h('p', { class: 'info' }, `Küçükken en çok 3 değer görünür (${v.islandSmall.length}/3 seçili).`),
+    itemPicker([['small', 'Küçük', v.islandSmall, 3], ['big', 'Büyük', v.islandBig]]), fpsStatus(v.islandSmall, v.islandBig));
+}
 function gamesBox() {
   const input = h('input', { id: 'game', placeholder: 'örnek: oyun.exe', maxlength: 80, 'aria-label': 'Oyunun program adı', spellcheck: 'false' });
   return h('form', { class: 'games', onsubmit: e => { e.preventDefault(); if (input.value.trim()) send('game-add:' + input.value.trim()); } },
@@ -270,7 +306,7 @@ function reportCard(r) {
   const cell = (k, v, extra) => h('div', { class: 'stat' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v, extra ? h('small', {}, ' ' + extra) : null));
   const both = (name, st, f) => st ? cell(name, f(st.average), `en fazla ${f(st.max)}`) : null;
   return h('div', { class: 'card' }, h('div', { class: 'chart-head' }, h('h2', {}, r.game), h('span', { class: 'when' }, new Date(r.start).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))),
-    h('div', { class: 'stats' }, cell('Süre', duration(r.seconds)), both('Ekran kartı sıcaklığı', r.gpuTemp, deg), both('Ekran kartı gücü', r.gpuPower, watt), both('Ekran kartı kullanımı', r.gpuLoad, pct),
+    h('div', { class: 'stats' }, cell('Süre', duration(r.seconds)), both('FPS', r.fps, unit(null, '', 0)), both('Ekran kartı sıcaklığı', r.gpuTemp, deg), both('Ekran kartı gücü', r.gpuPower, watt), both('Ekran kartı kullanımı', r.gpuLoad, pct),
       both('İşlemci sıcaklığı', r.cpuTemp, deg), both('İşlemci kullanımı', r.cpuLoad, pct), both('Bellek', r.memUsedGb, unit(null, 'GB', 1)),
       r.gpuWh ? cell('Ekran kartının harcadığı', r.gpuWh >= 1000 ? `${fmt(r.gpuWh / 1000, 2)} kWh` : `${fmt(r.gpuWh)} Wh`) : null));
 }
@@ -317,7 +353,7 @@ function open(k) {
 function shapeOf(x) {
   const base = [app.page, !!app.inventory, x.cpu.cores.length, x.gpus.map(g => g.id), x.disks.map(d => d.index), x.volumes.map(v => v.letter), x.net.map(n => n.id), !!x.fans, !!x.extra, app.extras];
   if (app.page === 'home') base.push(app.battery);
-  if (app.page === 'settings') base.push(app.settings, app.battery.map(b => b.name));
+  if (app.page === 'settings') base.push(app.settings, app.battery.map(b => b.name), app.widgets, app.fps);
   if (app.page === 'reports') base.push(app.reports, app.settings.report);
   if (app.page === 'sensors') base.push(flatten(x).map(q => q.id));
   return JSON.stringify(base);
@@ -343,11 +379,20 @@ function receive(m) {
     if (!document.hidden) draw();
   } else if (m.type === 'inventory') { app.inventory = m.devices; draw(); }
   else if (m.type === 'app') { app.version = m.version; text(document.getElementById('foot'), `Sürüm ${m.version}`); }
-  else if (m.type === 'settings') { app.settings = m; draw(); }
+  else if (m.type === 'settings') { app.settings = m; moveFanNames(); draw(); }
+  else if (m.type === 'widgets') { app.widgets = m.items; draw(); }
+  else if (m.type === 'fps') { app.fps = m; draw(); }
   else if (m.type === 'battery') { app.battery = m.devices; draw(); }
   else if (m.type === 'reports') { app.reports = m; draw(); }
   else if (m.type === 'extras') { app.extras = m; draw(); }
   else if (m.type === 'update') { app.update = m; banner(); if (app.page === 'settings') draw(); }
+}
+// 1.2 ve öncesinde fan adları tarayıcı deposundaydı; bir kez ayarlara taşınır.
+function moveFanNames() {
+  for (let i = 0; i < 10; i++) {
+    const old = localStorage.getItem('fan' + i);
+    if (old) { localStorage.removeItem('fan' + i); if (!app.settings.fanNames?.[i]) send(`fan-name:${i}:${old}`); }
+  }
 }
 nav(); draw();
 if (host) { host.addEventListener('message', e => receive(e.data)); send('ready'); }

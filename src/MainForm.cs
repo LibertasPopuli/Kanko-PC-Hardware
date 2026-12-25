@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Kanko.Sensors;
+using Kanko.Widgets;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -24,6 +25,11 @@ sealed class MainForm : Form
     // Arayüz sonradan açılırsa son durumları kaçırmasın diye tür başına son ileti saklanır.
     readonly ConcurrentDictionary<string, string> _state = new();
     MiniWindow? _mini;
+    Island? _island;
+    List<Device> _devices = [];
+    volatile List<BatterySample> _batteries = [];
+    volatile bool _layoutChanged = true;
+    string _catalog = "";
     bool _begun, _mayShow, _pageReady, _quitting, _extraStarted;
 
     public MainForm(bool hidden, string? smoke, EventWaitHandle showSignal)
@@ -47,6 +53,7 @@ sealed class MainForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("Aç", null, (_, _) => ShowMain());
         menu.Items.Add("Mini pencere", null, (_, _) => Set("mini", !_settings.Mini));
+        menu.Items.Add("Ada", null, (_, _) => Set("island", !_settings.Island));
         menu.Items.Add("Çıkış", null, (_, _) => Quit());
         _tray.ContextMenuStrip = menu;
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
@@ -68,12 +75,12 @@ sealed class MainForm : Form
     void Begin()
     {
         Post("app", new { type = "app", version = Application.ProductVersion.Split('+')[0] });
-        if (_smoke is not null) { _settings.Mini = _settings.Report = true; _ = SmokeAsync(_smoke); }
+        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.IslandBig = [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"]; _ = SmokeAsync(_smoke); }
         ApplySettings();
         PostReports();
         new Thread(SensorLoop) { IsBackground = true, Name = "Sensors" }.Start();
         new Thread(BatteryLoop) { IsBackground = true, Name = "Batteries" }.Start();
-        _ = Task.Run(() => Post("inventory", new { type = "inventory", devices = Inventory.Collect() }));
+        _ = Task.Run(() => { _devices = Inventory.Collect(); Post("inventory", new { type = "inventory", devices = _devices }); });
         _ = UpdateLoop();
         ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Ui(ShowMain), null, -1, false);
     }
@@ -146,10 +153,15 @@ sealed class MainForm : Form
                 // Yönetici izni penceresi bilgisayar açılırken değil, uygulama görününce sorulur.
                 if (_extraStarted) break;
                 _extraStarted = true;
-                if (_smoke is not null) _extra.Enable(); else _extra.StartIfEnabled();
+                if (_smoke is not null) _extra.Enable();
+                _extra.Apply(_settings.WantsFps);
                 break;
             case "check": _ = _updater.CheckAsync(); break;
             case "extras-on": _extra.Enable(); break;
+            case "fps-retry": _extra.Apply(_settings.WantsFps, true); break;
+            case "item": SetItem(message.Split(':', 4)); break;
+            case "island-screen": _settings.IslandScreen = message.Split(':', 2)[1]; ApplySettings(); break;
+            case "fan-name" when parts.Length == 3 && int.TryParse(parts[1], out var fan) && fan is >= 0 and < 10: SetFanName(fan, parts[2]); break;
             case "extras-off": _extra.Disable(); break;
             case "install": _ = _updater.InstallAsync(); break;
             case "repo": Process.Start(new ProcessStartInfo(Updater.Repo) { UseShellExecute = true }); break;
@@ -166,10 +178,37 @@ sealed class MainForm : Form
         {
             case "tray": _settings.Tray = on; break;
             case "mini": _settings.Mini = on; break;
+            case "island": _settings.Island = on; break;
+            case "islandHide": _settings.IslandHide = on; break;
+            case "islandHideFullscreen": _settings.IslandHideFullscreen = on; break;
             case "battery": _settings.Battery = on; _batteryNow.Set(); break;
             case "report": _settings.Report = on; if (!on) _games.Stop(); break;
             case "autostart": Log.Try("Windows ile açılma", 0, () => { Settings.Autostart = on; return 0; }); break;
         }
+        ApplySettings();
+    }
+
+    // Biçim: item:<liste>:<0|1>:<değer anahtarı>
+    void SetItem(string[] p)
+    {
+        if (p.Length != 4) return;
+        List<string> Change(List<string> list, int max) =>
+            p[2] != "1" ? [.. list.Where(k => k != p[3])] : list.Contains(p[3]) || list.Count >= max ? list : [.. list, p[3]];
+        switch (p[1])
+        {
+            case "mini": _settings.MiniItems = Change(_settings.MiniItems, 40); break;
+            case "small": _settings.IslandSmall = Change(_settings.IslandSmall, 3); break;
+            case "big": _settings.IslandBig = Change(_settings.IslandBig, 40); break;
+        }
+        ApplySettings();
+    }
+
+    void SetFanName(int fan, string name)
+    {
+        name = name.Trim();
+        var names = new Dictionary<int, string>(_settings.FanNames);
+        if (name.Length == 0) names.Remove(fan); else names[fan] = name[..Math.Min(24, name.Length)];
+        _settings.FanNames = names;
         ApplySettings();
     }
 
@@ -196,7 +235,21 @@ sealed class MainForm : Form
             _mini.Dispose();
             _mini = null;
         }
-        Post("settings", new { type = "settings", _settings.Tray, _settings.Mini, _settings.Report, _settings.Battery, autostart = Log.Try("Windows ile açılma", false, () => Settings.Autostart), _settings.Games });
+        if (_settings.Island && _island is null)
+        {
+            _island = new Island(_settings, ShowMain, () => Set("island", false));
+            _island.Show();
+        }
+        else if (!_settings.Island && _island is not null)
+        {
+            _island.Dispose();
+            _island = null;
+        }
+        _layoutChanged = true;
+        if (_extraStarted) _extra.Apply(_settings.WantsFps);
+        Post("settings", new { type = "settings", _settings.Tray, _settings.Mini, _settings.Report, _settings.Battery, autostart = Log.Try("Windows ile açılma", false, () => Settings.Autostart), _settings.Games,
+            _settings.MiniItems, _settings.Island, _settings.IslandSmall, _settings.IslandBig, _settings.IslandHide, _settings.IslandHideFullscreen, fanNames = _settings.FanNames.ToDictionary(x => x.Key.ToString(), x => x.Value),
+            islandScreen = _settings.IslandScreen ?? Screen.PrimaryScreen?.DeviceName, screens = Screen.AllScreens.Select((s, i) => new { id = s.DeviceName, name = $"Monitör {i + 1}, {s.Bounds.Width}×{s.Bounds.Height}{(s.Primary ? ", ana" : "")}" }) });
     }
 
     void SensorLoop()
@@ -208,17 +261,48 @@ sealed class MainForm : Form
             try
             {
                 var sample = hub.Read();
-                var key = KeyValues.From(sample);
+                var key = KeyValues.From(sample) with { Fps = ForegroundFps() };
                 if (_settings.Report)
                 {
                     if (tick % 5 == 0) _games.Scan(GameTracker.RunningProcesses(), _settings.Games, Environment.TickCount64 + Epoch);
                     _games.Add(key, Environment.TickCount64 + Epoch);
                 }
                 Post("sample", new { type = "sample", data = sample });
-                Ui(() => { _mini?.Set(key); if (tick % 3 == 0) _tray.Text = TrayText(key); });
+                var catalog = WidgetData.Catalog(sample, key, _batteries, i => _devices.Find(d => d.Kind == "disk" && d.Index == i)?.Name ?? $"Disk {i}", _settings.FanName);
+                PostCatalog(catalog);
+                var (mini, small, big) = (WidgetData.Cells(catalog, _settings.MiniItems), WidgetData.Cells(catalog, _settings.IslandSmall), WidgetData.Cells(catalog, _settings.IslandBig));
+                var changed = _layoutChanged;
+                _layoutChanged = false;
+                var now = tick;
+                Ui(() =>
+                {
+                    _mini?.Set(mini, changed);
+                    _island?.Set(small, big, changed);
+                    if (now % 3 != 0) return;
+                    _mini?.KeepOnTop();
+                    _island?.KeepOnTop();
+                    _tray.Text = TrayText(key);
+                });
             }
             catch (Exception e) { Log.Error("Örnekleme", e); }
         }
+    }
+
+    // Ayarlar sayfası seçilebilir değerlerin listesini buradan alır; yalnızca liste değişince gönderilir.
+    void PostCatalog(List<WidgetItem> catalog)
+    {
+        var items = catalog.Select(i => new { i.Key, i.Name, i.Note, group = i.Group.Split(':')[0] }).ToList();
+        var json = JsonSerializer.Serialize(items, Program.Json);
+        if (json == _catalog) return;
+        _catalog = json;
+        Post("widgets", new { type = "widgets", items });
+    }
+
+    double? ForegroundFps()
+    {
+        if (_extra.Fps is not { } fps) return null;
+        GetWindowThreadProcessId(GetForegroundWindow(), out var pid);
+        return fps.TryGetValue(pid, out var v) && v >= 1 ? v : null;
     }
 
     // Saat ayarı değişse de süreler bozulmasın diye açılıştaki fark sabit tutulur.
@@ -232,6 +316,7 @@ sealed class MainForm : Form
         while (!_stop.IsCancellationRequested)
         {
             var devices = _settings.Battery ? Log.Try("Piller", [], Batteries.Read) : [];
+            _batteries = devices;
             Post("battery", new { type = "battery", devices });
             // Uyuyan cihaz uyanınca değer çabuk gelsin; yanıt varken cihazı boşuna meşgul etme.
             _batteryNow.WaitOne(TimeSpan.FromSeconds(devices.Any(d => !d.Online) ? 30 : 120));
@@ -270,12 +355,12 @@ sealed class MainForm : Form
         await _web.CoreWebView2.ExecuteScriptAsync("open('settings')");
         await Task.Delay(1500);
         File.WriteAllText(file + ".txt", text + "\n----\n" + await Text());
-        if (_mini is not null)
-        {
-            using var bmp = new Bitmap(_mini.Width, _mini.Height);
-            _mini.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size));
-            bmp.Save(Path.Combine(Path.GetDirectoryName(file)!, "mini.png"));
-        }
+        void Save(Overlay? o, string name) => o?.LastFrame?.Save(Path.Combine(Path.GetDirectoryName(file)!, name));
+        _settings.IslandHideFullscreen = false;
+        foreach (var o in new Overlay?[] { _mini, _island }) if (o is not null) { o.KeepFrames = true; o.Redraw(); }
+        Save(_mini, "mini.png");
+        Save(_island, "ada-kucuk.png");
+        if (_island is not null) { _island.ForceOpen = true; await Task.Delay(1500); Save(_island, "ada-buyuk.png"); }
         Quit();
     }
 
@@ -310,5 +395,7 @@ sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 }

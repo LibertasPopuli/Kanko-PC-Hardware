@@ -17,7 +17,8 @@ Uygulama imzalı olmadığı için Windows "bilinmeyen yayıncı" uyarısı gös
 - Tüm sensörlerin en düşük, en yüksek ve ortalama değerleri
 - Takılı donanımın listesi
 - Razer DeathAdder V3 Pro, Viper Ultimate ve HyperX Cloud III Wireless pil durumu
-- İsteğe bağlı: tepside çalışma, Windows ile açılma, hep üstte mini pencere, oyun raporları
+- İsteğe bağlı: tepside çalışma, Windows ile açılma, oyun raporları, içeriği seçilebilen mini pencere ve ekranın üstünde fareyle büyüyen ada
+- FPS (isteğe bağlı, yönetici izni ister): Windows olay kayıtlarından ölçülür, oyuna müdahale edilmez
 
 Uygulama yalnızca okur, donanım ayarı değiştirmez.
 

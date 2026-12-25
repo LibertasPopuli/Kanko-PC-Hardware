@@ -42,8 +42,23 @@ jobs:
           # Sürücü kurulumu, yardımcı süreç ve boru bağlantısı uçtan uca çalıştıysa bu göstergeler görünür.
           if ($text -notmatch 'İşlemci sıcaklığı' -or $text -notmatch 'Anakart sıcaklığı') { throw 'Ek sensörler açılmadı' }
           foreach ($s in 'Tepside çalış','Mini pencere','Oyun raporu','Kablosuz cihazların pili') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
-          "MINI " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\test\mini.png"))
+          foreach ($s in 'Mini pencerede görünenler','Adada görünenler') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
+          foreach ($f in 'mini','ada-kucuk','ada-buyuk') { "IMG $f " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\test\$f.png")) }
           if (Get-Process KankoPCHardware -ErrorAction SilentlyContinue) { throw 'Yardımcı süreç kapanmadı' }
+      - name: FPS sayacını sabit 50 karelik bir programla dene
+        run: |
+          dotnet build test/PresentTest -c Release -o presenttest
+          New-Item -ItemType Directory test-sonuc -Force | Out-Null
+          $game = Start-Process presenttest/PresentTest.exe -PassThru
+          $p = Start-Process publish/KankoPCHardware.exe -ArgumentList '--fps-test',"$pwd\test-sonuc\fps.txt" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Zaman aşımı' }
+          Get-Content test-sonuc/*
+          $line = Get-Content test-sonuc/fps.txt | Where-Object { $_ -match "^$($game.Id) " }
+          if ($game.HasExited) { throw "Deneme programı kapandı: $($game.ExitCode)" }
+          Stop-Process $game
+          if (-not $line) { throw 'Deneme programının kareleri görülmedi' }
+          $fps = [int]($line -split ' ')[1]
+          if ($fps -lt 42 -or $fps -gt 58) { throw "50 yerine $fps FPS ölçüldü" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

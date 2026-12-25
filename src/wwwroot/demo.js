@@ -26,10 +26,19 @@ receive({ type: 'inventory', devices: [
 if (demoExtras) receive({ type: 'extras', state: 'on' });
 if (!demoExtras) receive({ type: 'settings', battery: true, games: [] });
 else {
-  receive({ type: 'settings', tray: true, autostart: false, mini: true, report: true, battery: true, games: ['ornekoyun'] });
+  receive({ type: 'settings', tray: true, autostart: false, mini: true, report: true, battery: true, games: ['ornekoyun'], fanNames: { 0: 'Alt sol', 6: 'Arka' },
+    miniItems: ['cpuTemp', 'cpuLoad', 'gpuTemp', 'gpuLoad', 'fps'], island: true, islandSmall: ['cpuLoad', 'gpuTemp', 'fps'], islandBig: ['cpuLoad', 'gpuTemp', 'mem', 'vol:C:'],
+    islandHide: false, islandHideFullscreen: true, islandScreen: 'a', screens: [{ id: 'a', name: 'Monitör 1, 1920×1080, ana' }, { id: 'b', name: 'Monitör 2, 1920×1080' }] });
+  const w = (group, note, ...list) => list.map(([key, name]) => ({ key, name, group, note }));
+  const need = 'İşlemci ve anakart sensörleri açık olmalı';
+  receive({ type: 'widgets', items: [...w('fps', 'Yönetici izni ister', ['fps', 'FPS']), ...w('cpu', need, ['cpuTemp', 'İşlemci sıcaklığı'], ['cpuPower', 'İşlemci gücü']), ...w('cpu', null, ['cpuLoad', 'İşlemci kullanımı'], ['cpuClock', 'İşlemci saat hızı']),
+    ...w('gpu', null, ['gpuTemp', 'Ekran kartı sıcaklığı'], ['gpuLoad', 'Ekran kartı kullanımı'], ['gpuPower', 'Ekran kartı gücü'], ['vram', 'Ekran belleği'], ['gpuFan', 'Ekran kartı fanı']), ...w('mem', null, ['mem', 'Bellek kullanımı'], ['memGb', 'Kullanılan bellek']),
+    ...w('board', need, ['boardTemp', 'Anakart sıcaklığı']), ...w('net', null, ['netDown', 'İndirme hızı'], ['netUp', 'Yükleme hızı']), ...w('vol', null, ['vol:C:', 'C: doluluk'], ['free:C:', 'C: boş alan'], ['vol:D:', 'D: doluluk'], ['free:D:', 'D: boş alan']),
+    ...w('disk', null, ['diskTemp:0', 'Örnek NVMe 1TB sıcaklığı']), ...w('fan', null, ['fan:0', 'Alt sol'], ['fan:1', 'Fan 2'], ['fan:6', 'Arka']), ...w('bat', null, ['bat:a', 'DeathAdder V3 Pro pili'], ['bat:b', 'Cloud III Wireless pili'])] });
+  receive({ type: 'fps', state: 'on' });
   receive({ type: 'battery', devices: [{ name: 'Razer DeathAdder V3 Pro', kind: 'mouse', percent: 64, charging: false, online: true }, { name: 'HyperX Cloud III Wireless', kind: 'headset', percent: 18, charging: false, online: true }] });
   receive({ type: 'reports', active: null, items: [
-    { game: 'Counter-Strike 2', start: Date.now() - 9e6, seconds: 6480, gpuTemp: { average: 66, max: 74 }, gpuPower: { average: 162, max: 208 }, gpuLoad: { average: 81, max: 99 }, cpuTemp: { average: 68, max: 83 }, cpuLoad: { average: 44, max: 78 }, memUsedGb: { average: 14.2, max: 15.1 }, gpuWh: 291 },
+    { game: 'Counter-Strike 2', start: Date.now() - 9e6, seconds: 6480, gpuTemp: { average: 66, max: 74 }, gpuPower: { average: 162, max: 208 }, gpuLoad: { average: 81, max: 99 }, cpuTemp: { average: 68, max: 83 }, cpuLoad: { average: 44, max: 78 }, memUsedGb: { average: 14.2, max: 15.1 }, gpuWh: 291, fps: { average: 231, max: 298 } },
     { game: 'PUBG', start: Date.now() - 9e7, seconds: 2520, gpuTemp: { average: 70, max: 77 }, gpuPower: { average: 188, max: 211 }, gpuLoad: { average: 94, max: 99 }, cpuTemp: null, cpuLoad: { average: 38, max: 66 }, memUsedGb: { average: 17.8, max: 18.9 }, gpuWh: 132 }] });
 }
 receive({ type: 'update', state: 'available', version: '1.1.0' });
