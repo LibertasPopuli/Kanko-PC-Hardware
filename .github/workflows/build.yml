@@ -57,7 +57,10 @@ jobs:
         run: |
           dotnet build tools/PresentTest -c Release -o presenttest
           New-Item -ItemType Directory test-sonuc -Force | Out-Null
-          $game = Start-Process presenttest/PresentTest.exe -PassThru
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          $game = Start-Process presenttest/PresentTest.exe -ArgumentList "$pwd\test-sonuc\hazir.txt" -PassThru
+          while (-not (Test-Path test-sonuc/hazir.txt)) { if ($watch.Elapsed.TotalSeconds -gt 45 -or $game.HasExited) { throw 'Deneme programı kare göndermeye başlamadı' }; Start-Sleep -Milliseconds 200 }
+          "Deneme programı $([int]$watch.Elapsed.TotalSeconds) saniyede hazır oldu"
           $p = Start-Process publish/KankoPCHardware.exe -ArgumentList '--fps-test',"$pwd\test-sonuc\fps.txt" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'Zaman aşımı' }
           Get-Content test-sonuc/*

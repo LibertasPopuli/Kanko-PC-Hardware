@@ -16,6 +16,7 @@ var clock = Stopwatch.StartNew();
 for (var n = 1; clock.Elapsed < TimeSpan.FromSeconds(25); n++)
 {
     chain!.Present(0, PresentFlags.None);
+    if (n == 50 && args.Length > 0) File.WriteAllText(args[0], clock.Elapsed.ToString()); // ölçüm başlayabilir
     Application.DoEvents();
     while (clock.Elapsed.TotalSeconds < n / 50.0) Thread.Sleep(1);
 }
