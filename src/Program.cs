@@ -158,6 +158,7 @@ static class Program
         var table = new Documents.Table { Columns = [1, 2] };
         table.Rows.Add(new() { Cells = [new() { Down = 2, Paras = [new() { Runs = [new("Birleşik")] }] }, new() { Paras = [new() { Runs = [new("Üst")] }] }] });
         table.Rows.Add(new() { Cells = [new() { Paras = [new() { Runs = [new("Alt")] }] }] });
+        table.FillMerged();
         return new()
         {
             PageNumbers = true, Header = [new() { Runs = [new("Örnek Büro")] }],

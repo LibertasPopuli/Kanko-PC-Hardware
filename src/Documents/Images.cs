@@ -35,7 +35,7 @@ static class Images
         try
         {
             all.Read(data, new MagickReadSettings { Format = format, FrameIndex = 0, FrameCount = format == MagickFormat.Tiff ? 500u : 1u });
-            foreach (var i in all) { i.AutoOrient(); i.ResetPage(); if (i.ColorSpace == ColorSpace.CMYK) i.TransformColorSpace(ColorProfiles.SRGB); }
+            foreach (var i in all) { i.AutoOrient(); i.ResetPage(); if (i.ColorSpace == ColorSpace.CMYK) i.TransformColorSpace(ColorProfiles.USWebCoatedSWOP, ColorProfiles.SRGB); }
             return all;
         }
         catch (MagickException) { all.Dispose(); throw Broken; }
@@ -65,7 +65,7 @@ static class Images
     public static List<(byte[] Data, int Width, int Height)> ForPdf(byte[] data)
     {
         using var all = Open(data);
-        if (Sniff(data) == MagickFormat.Jpeg && all[0].ColorSpace is ColorSpace.sRGB or ColorSpace.Gray && new MagickImageInfo(data).Orientation is ImageMagick.Orientation.Undefined or ImageMagick.Orientation.TopLeft)
+        if (Sniff(data) == MagickFormat.Jpeg && new MagickImageInfo(data) is { ColorSpace: ColorSpace.sRGB or ColorSpace.Gray, Orientation: ImageMagick.Orientation.Undefined or ImageMagick.Orientation.TopLeft })
             return [(data, (int)all[0].Width, (int)all[0].Height)];
         return [.. all.Select(i => (Jpeg(i, 92), (int)i.Width, (int)i.Height))];
     }
@@ -84,6 +84,7 @@ static class Images
     public static byte[]? Shrink(byte[] data, long max)
     {
         using var all = Open(data);
+        if (all.Count > 1) throw new ConvertException("Bu resim çok sayfalı. Önce PDF yap, sonra PDF'i küçült.");
         using var i = (MagickImage)all[0].Clone();
         i.Strip();
         for (var round = 0; round < 10; round++)
