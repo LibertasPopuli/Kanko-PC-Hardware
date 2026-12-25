@@ -1,0 +1,250 @@
+'use strict';
+const host = window.chrome?.webview;
+const app = { version: '', inventory: null, update: { state: 'checking' }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
+const send = m => host?.postMessage(m);
+const A = 'var(--a)', B = 'var(--b)';
+
+// ---- Veri yardımcıları ----
+function gpuOf(sample) {
+  // Birden fazla kart varsa sıcaklık ve watt bilgisi en zengin olan (genelde harici kart) öne çıkar.
+  return sample.gpus.reduce((a, b) => !a || b.sensors.length > a.sensors.length ? b : a, null);
+}
+function pick(gpu, type, ...names) {
+  if (!gpu) return undefined;
+  for (const n of names) {
+    const x = gpu.sensors.find(q => q.type === type && q.name.toLowerCase().includes(n));
+    if (x) return x.value;
+  }
+}
+const gpu = {
+  temp: g => pick(g, 'Temperature', 'gpu core', 'core', 'gpu'),
+  hot: g => pick(g, 'Temperature', 'hot spot'),
+  mem: g => pick(g, 'Temperature', 'memory junction', 'memory'),
+  power: g => pick(g, 'Power', 'gpu package', 'package', 'gpu', 'core'),
+  load: g => pick(g, 'Load', 'gpu core', 'd3d 3d'),
+  clock: g => pick(g, 'Clock', 'gpu core'),
+  memClock: g => pick(g, 'Clock', 'gpu memory'),
+  volt: g => pick(g, 'Voltage', 'core'),
+  used: g => pick(g, 'SmallData', 'gpu memory used', 'dedicated memory used'),
+  total: g => pick(g, 'SmallData', 'gpu memory total'),
+  fan: g => pick(g, 'Fan', 'fan'),
+};
+const devices = kind => (app.inventory || []).filter(d => d.kind === kind);
+const diskName = i => devices('disk').find(d => d.index === i)?.name || `Disk ${i}`;
+const field = (d, label) => d?.fields.find(f => f.label === label)?.value;
+const fanName = i => localStorage.getItem('fan' + i) || `Fan ${i + 1}`;
+const volt = v => v === undefined ? '–' : fmt(v, 3) + ' V';
+const unit = (f, u, d) => v => v === undefined ? '–' : `${fmt(f ? f(v) : v, d)} ${u}`;
+const deg = unit(null, '°C'), pct = v => v === undefined ? '–' : '%' + fmt(v), ghz = unit(v => v / 1000, 'GHz', 2), watt = unit(null, 'W', 0);
+
+function uptime(ms) {
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), hr = Math.floor(m / 60) % 24;
+  return [d && d + ' gün', hr && hr + ' sa', !d && (m % 60) + ' dk'].filter(Boolean).join(' ');
+}
+
+// ---- Bütün sensörler tek listede; en düşük, en yüksek ve ortalama burada tutulur ----
+const units = { Temperature: ['°C', 0], Load: ['%', 0], Clock: ['MHz', 0], Power: ['W', 1], Voltage: ['V', 3], Fan: ['RPM', 0], Control: ['%', 0], SmallData: ['MB', 0], Data: ['GB', 1], Throughput: ['MB/sn', 2] };
+const kinds = { Temperature: 'Sıcaklık', Load: 'Kullanım', Clock: 'Saat hızı', Power: 'Güç', Voltage: 'Voltaj', Fan: 'Fan', Control: 'Fan hızı', SmallData: 'Bellek', Data: 'Veri', Throughput: 'Aktarım' };
+function flatten(x) {
+  const out = [], put = (group, id, name, value, u, d = 0) => { if (value !== undefined && value !== null) out.push({ group, id, name, value, u, d }); };
+  const cpu = devices('cpu')[0]?.name || 'İşlemci';
+  put(cpu, 'cpu', 'Toplam kullanım', x.cpu.load, '%', 0);
+  x.cpu.cores.forEach((c, i) => { put(cpu, 'cl' + c.id, `İş parçacığı ${i + 1}, kullanım`, c.load, '%'); put(cpu, 'cc' + c.id, `İş parçacığı ${i + 1}, saat hızı`, c.clock, 'MHz'); });
+  put('Bellek', 'mu', 'Kullanılan', x.mem.used / 2 ** 30, 'GB', 1);
+  put('Bellek', 'mc', 'Ayrılan (sayfa dosyası dahil)', x.mem.commitUsed / 2 ** 30, 'GB', 1);
+  for (const g of x.gpus) for (const q of g.sensors) {
+    const [u, d] = units[q.type] || ['', 1];
+    put(g.name, q.id, `${q.name}, ${(kinds[q.type] || q.type).toLocaleLowerCase('tr')}`, q.type === 'Throughput' ? q.value / 2 ** 20 : q.value, u, d);
+  }
+  for (const k of x.disks) {
+    const n = diskName(k.index);
+    put(n, `dt${k.index}`, 'Sıcaklık', k.temp, '°C'); put(n, `da${k.index}`, 'Etkin süre', k.active, '%');
+    put(n, `dr${k.index}`, 'Okuma', k.read / 2 ** 20, 'MB/sn', 1); put(n, `dw${k.index}`, 'Yazma', k.write / 2 ** 20, 'MB/sn', 1);
+  }
+  x.fans?.rpm.forEach((r, i) => { put('ARCTIC fan kontrolcüsü', 'fr' + i, `${fanName(i)}, devir`, r, 'RPM'); put('ARCTIC fan kontrolcüsü', 'fp' + i, `${fanName(i)}, hız ayarı`, x.fans.pct[i], '%'); });
+  for (const n of x.net) { put(n.device, 'nd' + n.id, 'İndirme', n.down / 2 ** 20, 'MB/sn', 2); put(n.device, 'nu' + n.id, 'Yükleme', n.up / 2 ** 20, 'MB/sn', 2); }
+  return out;
+}
+function track(list) {
+  for (const q of list) {
+    const t = app.stats.get(q.id);
+    if (!t) app.stats.set(q.id, { min: q.value, max: q.value, sum: q.value, n: 1 });
+    else { t.min = Math.min(t.min, q.value); t.max = Math.max(t.max, q.value); t.sum += q.value; t.n++; }
+  }
+}
+
+// ---- Sayfalar: her biri {el, set(örnek, geçmiş)} döndürür ----
+const title = (name, sub) => [h('h1', {}, name), h('p', { class: 'sub' }, sub)];
+const cpuChart = () => chart('İşlemci kullanımı', [{ color: A, get: p => p.cpu.load }], { max: 100, format: pct });
+
+const pages = {
+  home: { name: 'Genel bakış', icon: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', build() {
+    const temps = ['Normal', 'Ilık', 'Sıcak'], sub = h('p', { class: 'sub' });
+    const g = [gauge('Ekran kartı sıcaklığı', '°C', 100, [70, 84], temps), gauge('Ekran kartı gücü', 'W', 250),
+      gauge('İşlemci kullanımı', '%', 100), gauge('Bellek kullanımı', '%', 100, [80, 92])];
+    const c = [cpuChart(), chart('Ekran kartı sıcaklığı', [{ color: A, get: p => gpu.temp(gpuOf(p)) }], { max: 100, format: deg })];
+    const disks = h('div', { class: 'stack' }), fans = h('div', { class: 'stack' }), dm = new Map(), fm = new Map();
+    return { el: [h('h1', {}, 'Genel bakış'), sub, h('div', { class: 'grid g4' }, g.map(x => x.el)), h('div', { class: 'grid g2' }, c.map(x => x.el)),
+      h('div', { class: 'grid g2' }, h('div', { class: 'card' }, h('h2', {}, 'Diskler'), disks), h('div', { class: 'card' }, h('h2', {}, 'Kasa fanları'), fans))],
+      set(x, hist) {
+        const k = gpuOf(x), peak = Math.max(150, ...hist.map(p => gpu.power(gpuOf(p)) ?? 0));
+        text(sub, `Bilgisayar ${uptime(x.uptimeMs)} süredir açık.`);
+        g[0].set(gpu.temp(k), k?.name || 'Ekran kartı bulunamadı');
+        g[1].set(gpu.power(k), k?.name, 'Anlık çekilen güç', Math.ceil(peak / 50) * 50);
+        g[2].set(x.cpu.load, devices('cpu')[0]?.name, `En hızlı çekirdek ${ghz(x.cpu.clock)}`);
+        g[3].set(x.mem.used / x.mem.total * 100, `${bytes(x.mem.total)} toplam`, `${bytes(x.mem.used)} kullanılıyor`);
+        c.forEach(q => q.set(hist));
+        for (const v of x.volumes) {
+          if (!dm.has(v.letter)) { const m = meter(`${v.letter} ${v.label}`); dm.set(v.letter, m); disks.append(m.el); }
+          const p = v.used / v.total * 100; dm.get(v.letter).set(p, `${bytes(v.total - v.used)} boş`, p > 90);
+        }
+        if (!x.fans) { if (!fans.firstChild) fans.append(h('p', { class: 'note' }, 'ARCTIC fan kontrolcüsü bulunamadı.')); return; }
+        x.fans.rpm.forEach((r, i) => {
+          if (!r && !fm.has(i)) return;
+          if (!fm.has(i)) { const m = meter(fanName(i)); fm.set(i, m); fans.append(m.el); }
+          fm.get(i).set(x.fans.pct[i], `${fmt(r)} RPM`);
+        });
+      } };
+  } },
+  cpu: { name: 'İşlemci', icon: 'M7 7h10v10H7zM10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3', build(x) {
+    const st = stats({ load: 'Kullanım', clock: 'En hızlı çekirdek', up: 'Açık kalma süresi' }), c = cpuChart();
+    const m = x.cpu.cores.map((_, i) => meter(`İş parç. ${i + 1}`));
+    return { el: [...title('İşlemci', devices('cpu')[0]?.name || ''), h('div', { class: 'grid' }, h('div', { class: 'card' }, st.el), c.el,
+      h('div', { class: 'card' }, h('h2', {}, 'İş parçacıkları'), h('div', { class: 'cores' }, m.map(q => q.el))),
+      h('div', { class: 'card' }, h('h2', {}, 'Sıcaklık, voltaj ve güç'), h('p', { class: 'note' }, 'Bu değerler ayrı bir sürücü gerektirdiği için ilk sürümde yok. Sonraki sürümde isteğe bağlı olarak eklenecek.')))],
+      set(y, hist) {
+        st.set({ load: pct(y.cpu.load), clock: ghz(y.cpu.clock), up: uptime(y.uptimeMs) }); c.set(hist);
+        y.cpu.cores.forEach((q, i) => m[i]?.set(q.load, `${pct(q.load)}  ${ghz(q.clock)}`));
+      } };
+  } },
+  gpu: { name: 'Ekran kartı', icon: 'M3 6h18v11H3zM7 17v3M12 17v3M12 11.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 9.5h2', build(x) {
+    const k0 = gpuOf(x);
+    if (!k0) return { el: [...title('Ekran kartı', ''), h('div', { class: 'card' }, h('p', { class: 'note' }, 'Okunabilen bir ekran kartı bulunamadı.'))], set() {} };
+    const st = stats({ temp: 'Sıcaklık', hot: 'En sıcak nokta', mem: 'Bellek sıcaklığı', power: 'Güç', volt: 'Voltaj', load: 'Kullanım', clock: 'Çekirdek hızı', memClock: 'Bellek hızı', fan: 'Fan', vram: 'Ekran belleği' });
+    const line = (n, f, o) => chart(n, [{ color: A, get: p => f(gpuOf(p)) }], o);
+    const c = [line('Sıcaklık', gpu.temp, { max: 100, format: deg }), line('Güç', gpu.power, { min: 100, format: watt }),
+      line('Kullanım', gpu.load, { max: 100, format: pct }), line('Çekirdek hızı', gpu.clock, { min: 1000, format: ghz })];
+    return { el: [...title('Ekran kartı', k0.name), h('div', { class: 'grid' }, h('div', { class: 'card' }, st.el)), h('div', { class: 'grid g2' }, c.map(q => q.el))],
+      set(y, hist) {
+        const k = gpuOf(y), used = gpu.used(k), total = gpu.total(k), fan = gpu.fan(k);
+        st.set({ temp: deg(gpu.temp(k)), hot: deg(gpu.hot(k)), mem: deg(gpu.mem(k)), power: watt(gpu.power(k)), volt: volt(gpu.volt(k)), load: pct(gpu.load(k)),
+          clock: ghz(gpu.clock(k)), memClock: ghz(gpu.memClock(k)), fan: fan === undefined ? '–' : fan < 1 ? 'Duruyor' : `${fmt(fan)} RPM`,
+          vram: used === undefined ? '–' : `${fmt(used / 1024, 1)}${total ? ' / ' + fmt(total / 1024) : ''} GB` });
+        c.forEach(q => q.set(hist));
+      } };
+  } },
+  mem: { name: 'Bellek', icon: 'M2 7h20v9H2zM6 10v3M10 10v3M14 10v3M18 10v3M5 16v3M19 16v3', build() {
+    const st = stats({ used: 'Kullanılan', free: 'Boş', total: 'Toplam', commit: 'Ayrılan' });
+    const c = chart('Bellek kullanımı', [{ color: A, get: p => p.mem.used / p.mem.total * 100 }], { max: 100, format: pct });
+    return { el: [...title('Bellek', `${devices('ram').length || ''} modül`.trim()), h('div', { class: 'grid' }, h('div', { class: 'card' }, st.el), c.el), h('div', { class: 'grid g2' }, devices('ram').map(card))],
+      set(x, hist) { st.set({ used: bytes(x.mem.used), free: bytes(x.mem.total - x.mem.used), total: bytes(x.mem.total), commit: bytes(x.mem.commitUsed) }); c.set(hist); } };
+  } },
+  disk: { name: 'Depolama', icon: 'M4 6c0-2 16-2 16 0v12c0 2-16 2-16 0zM4 6c0 2 16 2 16 0M4 12c0 2 16 2 16 0', build(x) {
+    const vols = x.volumes.map(v => meter(`${v.letter} ${v.label}`));
+    const ds = x.disks.map(d => {
+      const st = stats({ temp: 'Sıcaklık', active: 'Etkin süre', health: 'Windows sağlık durumu' }), get = (p, k) => p.disks.find(q => q.index === d.index)?.[k];
+      const c = chart(diskName(d.index), [{ name: 'Okuma', color: A, get: p => get(p, 'read') }, { name: 'Yazma', color: B, get: p => get(p, 'write') }], { min: 2 ** 20, format: v => rate(v ?? 0) });
+      st.el.style.marginTop = '14px'; c.el.append(st.el);
+      return { el: c.el, set(y, hist) { const q = y.disks.find(z => z.index === d.index); c.set(hist); if (q) st.set({ temp: deg(q.temp ?? undefined), active: pct(q.active), health: field(devices('disk').find(z => z.index === d.index), 'Windows sağlık durumu') || '–' }); } };
+    });
+    return { el: [...title('Depolama', 'Doluluk, hız ve sıcaklık'), h('div', { class: 'grid' }, h('div', { class: 'card' }, h('h2', {}, 'Doluluk'), h('div', { class: 'stack' }, vols.map(q => q.el)))), h('div', { class: 'grid g2' }, ds.map(q => q.el))],
+      set(y, hist) {
+        y.volumes.forEach((v, i) => { const p = v.used / v.total * 100; vols[i]?.set(p, `${bytes(v.used)} / ${bytes(v.total)}`, p > 90); });
+        ds.forEach(q => q.set(y, hist));
+      } };
+  } },
+  fans: { name: 'Fanlar', icon: 'M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M12 10c-3-7 5-8 4-3-.5 2-2 3-4 3M14 12c7-3 8 5 3 4-2-.5-3-2-3-4M12 14c3 7-5 8-4 3 .5-2 2-3 4-3M10 12c-7 3-8-5-3-4 2 .5 3 2 3 4', build(x) {
+    if (!x.fans) return { el: [...title('Fanlar', ''), h('div', { class: 'card' }, h('p', { class: 'note' }, 'Bu sürüm, ARCTIC 10 kanallı USB fan kontrolcüsüne bağlı fanları gösterir. Kontrolcü bulunamadı. Takılıysa USB kablosunu ve SATA gücünü kontrol et, uygulama cihazı birkaç saniyede bir yeniden arar.'))], set() {} };
+    const f = x.fans.rpm.map((_, i) => {
+      const input = h('input', { value: fanName(i), maxlength: 24, 'aria-label': `Kanal ${i + 1} adı`, spellcheck: 'false', onchange: e => { const v = e.target.value.trim(); v ? localStorage.setItem('fan' + i, v) : localStorage.removeItem('fan' + i); e.target.value = fanName(i); },
+        onkeydown: e => { if (e.key === 'Enter') e.target.blur(); } });
+      const rpm = h('div', { class: 'v' }), m = meter(`Kanal ${i + 1}`);
+      return { el: h('div', { class: 'card fan' }, input, h('div', { class: 'stat' }, rpm), m.el), set(r, p) { text(rpm, r ? `${fmt(r)} RPM` : 'Dönmüyor'); m.set(p, pct(p)); } };
+    });
+    return { el: [...title('Fanlar', 'Fan adına tıklayıp değiştirebilirsin, örneğin "Alt sol" ya da "Arka".'), h('div', { class: 'fans' }, f.map(q => q.el))],
+      set(y) { y.fans?.rpm.forEach((r, i) => f[i].set(r, y.fans.pct[i])); } };
+  } },
+  net: { name: 'Ağ', icon: 'M7 4v16M7 4L3.5 8M7 4l3.5 4M17 20V4M17 20l-3.5-4M17 20l3.5-4', build(x) {
+    const c = x.net.map(n => {
+      const get = (p, k) => p.net.find(q => q.id === n.id)?.[k];
+      return chart(n.name, [{ name: 'İndirme', color: A, get: p => get(p, 'down') }, { name: 'Yükleme', color: B, get: p => get(p, 'up') }], { min: 100 * 1024, format: v => rate(v ?? 0) });
+    });
+    return { el: [...title('Ağ', x.net.map(n => n.device).join(', ') || 'Bağlı ağ yok'), h('div', { class: 'grid' }, c.map(q => q.el))], set(_, hist) { c.forEach(q => q.set(hist)); } };
+  } },
+  sensors: { name: 'Tüm sensörler', icon: 'M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4', build(x) {
+    const rows = new Map(), body = h('tbody');
+    let group;
+    for (const q of flatten(x)) {
+      if (q.group !== group) body.append(h('tr', { class: 'group' }, h('td', { colspan: 5 }, group = q.group)));
+      const c = [0, 1, 2, 3].map(() => h('td')); rows.set(q.id, c); body.append(h('tr', {}, h('td', {}, q.name), c));
+    }
+    return { el: [h('div', { class: 'head' }, h('div', {}, title('Tüm sensörler', 'En düşük, en yüksek ve ortalama, uygulama açıldığından beri')), h('button', { class: 'btn', onclick: () => { app.stats.clear(); } }, 'Değerleri sıfırla')),
+      h('div', { class: 'card' }, h('table', {}, h('thead', {}, h('tr', {}, ['Sensör', 'Şu an', 'En düşük', 'En yüksek', 'Ortalama'].map(t => h('th', {}, t)))), body))],
+      set(y) { for (const q of flatten(y)) { const c = rows.get(q.id), t = app.stats.get(q.id); if (c && t) [q.value, t.min, t.max, t.sum / t.n].forEach((v, i) => text(c[i], `${fmt(v, q.d)} ${q.u}`)); } } };
+  } },
+  hw: { name: 'Donanım', icon: 'M3 4h18v12H3zM8 20h8M12 16v4', build() {
+    const names = { cpu: 'İşlemci', board: 'Anakart', gpu: 'Ekran kartı', ram: 'Bellek', disk: 'Diskler', monitor: 'Monitörler', net: 'Ağ', audio: 'Ses', os: 'İşletim sistemi' };
+    if (!app.inventory) return { el: [...title('Donanım', 'Donanım listesi hazırlanıyor…')], set() {} };
+    return { el: [...title('Donanım', 'Bu bilgisayarda takılı parçalar'), ...Object.entries(names).filter(([k]) => devices(k).length).map(([k, n]) => [h('h2', {}, n), h('div', { class: 'grid g2' }, devices(k).map(card))]).flat()], set() {} };
+  } },
+  about: { name: 'Güncelleme', icon: 'M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5', build() {
+    const msg = h('p', { class: 'note' }), check = h('button', { class: 'btn', onclick: () => send('check') }, 'Güncelleme denetle'), go = h('button', { class: 'btn main', onclick: () => send('install') }, 'İndir ve yeniden başlat');
+    return { el: [...title('Güncelleme', `Yüklü sürüm: ${app.version || 'örnek'}`), h('div', { class: 'grid' }, h('div', { class: 'card' }, msg, h('div', { class: 'actions' }, go, check)),
+      h('div', { class: 'card' }, h('h2', {}, 'Uygulama hakkında'), h('p', { class: 'note' }, 'Bu sürüm donanımı yalnızca okur; hiçbir ayarı değiştirmez, sürücü kurmaz ve yönetici izni istemez. İnternete yalnızca güncelleme denetlemek için bağlanır.'), h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => send('repo') }, 'GitHub sayfasını aç'))))],
+      set() {
+        const u = app.update;
+        text(msg, updateText(u)); go.hidden = !['available', 'downloading'].includes(u.state); go.disabled = u.state === 'downloading';
+        check.disabled = ['checking', 'downloading', 'dev'].includes(u.state);
+      } };
+  } },
+};
+function card(d) { return h('div', { class: 'card device' }, h('h2', {}, d.name), h('dl', {}, d.fields.map(f => [h('dt', {}, f.label), h('dd', {}, f.value)]).flat())); }
+function updateText(u) {
+  return u.message || { checking: 'Güncelleme denetleniyor…', current: 'En güncel sürümü kullanıyorsun.', available: `Sürüm ${u.version} hazır.`, downloading: `Sürüm ${u.version} indiriliyor, %${u.progress}` }[u.state] || '';
+}
+
+// ---- Çatı ----
+function banner() {
+  const el = document.getElementById('banner'), u = app.update, show = ['available', 'downloading'].includes(u.state);
+  el.hidden = !show;
+  if (show) el.replaceChildren(h('span', {}, u.state === 'available' && !u.message ? `Yeni güncelleme var: sürüm ${u.version}` : updateText(u)),
+    h('button', { class: 'btn main', disabled: u.state === 'downloading', onclick: () => send('install') }, 'İndir ve yeniden başlat'));
+}
+function nav() {
+  document.getElementById('links').replaceChildren(...Object.entries(pages).map(([k, p]) =>
+    h('button', { 'aria-current': k === app.page && 'page', onclick: () => open(k) }, s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: p.icon })), p.name)));
+}
+function open(k) {
+  app.page = k; app.view = null; nav(); draw();
+  document.querySelector('main').scrollTop = 0;
+  document.querySelector('#links [aria-current]').focus();
+}
+// Sayfa yalnızca donanım yapısı değişince baştan kurulur; aksi halde değerler yerinde güncellenir.
+function shapeOf(x) {
+  const base = [app.page, !!app.inventory, x.cpu.cores.length, x.gpus.map(g => g.id), x.disks.map(d => d.index), x.volumes.map(v => v.letter), x.net.map(n => n.id), !!x.fans];
+  if (app.page === 'sensors') base.push(flatten(x).map(q => q.id));
+  return JSON.stringify(base);
+}
+function draw() {
+  const x = app.history[app.history.length - 1], page = document.getElementById('page');
+  if (!x) { page.replaceChildren(h('p', { class: 'sub' }, 'Sensörler okunuyor…')); return; }
+  const shape = shapeOf(x);
+  if (!app.view || shape !== app.shape) {
+    document.getElementById('tip').hidden = true;
+    app.view = pages[app.page].build(x); app.shape = shape;
+    page.replaceChildren(...app.view.el);
+  }
+  app.view.set(x, app.history);
+}
+function receive(m) {
+  if (m.type === 'sample') {
+    app.history.push(m.data); if (app.history.length > 180) app.history.shift();
+    track(flatten(m.data));
+    if (!document.hidden) draw();
+  } else if (m.type === 'inventory') { app.inventory = m.devices; draw(); }
+  else if (m.type === 'app') { app.version = m.version; text(document.getElementById('foot'), `Sürüm ${m.version}`); }
+  else if (m.type === 'update') { app.update = m; banner(); if (app.page === 'about') draw(); }
+}
+nav(); draw();
+if (host) { host.addEventListener('message', e => receive(e.data)); send('ready'); }
+else { const d = document.createElement('script'); d.src = 'demo.js'; document.body.append(d); } // tarayıcıda örnek veriyle açılır
