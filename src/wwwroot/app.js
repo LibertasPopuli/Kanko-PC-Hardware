@@ -1,6 +1,6 @@
 'use strict';
 const host = window.chrome?.webview;
-const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
+const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, battery: [], reports: { items: [] }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
 const send = m => host?.postMessage(m);
 const A = 'var(--a)', B = 'var(--b)';
 
@@ -109,7 +109,7 @@ const pages = {
       cpuL: gauge('İşlemci kullanımı', '%', 100), mem: gauge('Bellek kullanımı', '%', 100, [80, 92]), gpuP: gauge('Ekran kartı gücü', 'W', 250) };
     const c = [on ? chart('İşlemci sıcaklığı', [{ color: A, get: cpuTemp }], { max: 100, format: deg }) : cpuChart(), chart('Ekran kartı sıcaklığı', [{ color: A, get: p => gpu.temp(gpuOf(p)) }], { max: 100, format: deg })];
     const disks = h('div', { class: 'stack' }), fans = h('div', { class: 'stack' }), dm = new Map(), fm = new Map();
-    return { el: [h('h1', {}, 'Genel bakış'), sub, on || localStorage.getItem('hideExtras') ? null : extrasCard(true), h('div', { class: on ? 'grid g3' : 'grid g4' }, Object.values(g).map(q => q.el)), h('div', { class: 'grid g2' }, c.map(x => x.el)),
+    return { el: [h('h1', {}, 'Genel bakış'), sub, on || localStorage.getItem('hideExtras') ? null : extrasCard(true), h('div', { class: on ? 'grid g3' : 'grid g4' }, Object.values(g).map(q => q.el)), app.battery.length ? batteryCard() : null, h('div', { class: 'grid g2' }, c.map(x => x.el)),
       h('div', { class: 'grid g2' }, h('div', { class: 'card' }, h('h2', {}, 'Diskler'), disks), h('div', { class: 'card' }, h('h2', {}, 'Kasa fanları'), fans))],
       set(x, hist) {
         const k = gpuOf(x), peak = Math.max(150, ...hist.map(p => gpu.power(gpuOf(p)) ?? 0));
@@ -218,9 +218,27 @@ const pages = {
     if (!app.inventory) return { el: [...title('Donanım', 'Donanım listesi hazırlanıyor…')], set() {} };
     return { el: [...title('Donanım', 'Bu bilgisayarda takılı parçalar'), ...Object.entries(names).filter(([k]) => devices(k).length).map(([k, n]) => [h('h2', {}, n), h('div', { class: 'grid g2' }, devices(k).map(card))]).flat()], set() {} };
   } },
-  about: { name: 'Ayarlar', icon: 'M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5', build() {
-    const msg = h('p', { class: 'note' }), check = h('button', { class: 'btn', onclick: () => send('check') }, 'Güncelleme denetle'), go = h('button', { class: 'btn main', onclick: () => send('install') }, 'İndir ve yeniden başlat');
-    return { el: [...title('Ayarlar', `Yüklü sürüm: ${app.version || 'örnek'}`), h('div', { class: 'grid' }, h('div', { class: 'card' }, h('h2', {}, 'Güncelleme'), msg, h('div', { class: 'actions' }, go, check)), extrasCard(),
+  reports: { name: 'Oyun raporları', icon: 'M5 3h10l4 4v14H5zM9 17v-4M12 17v-7M15 17v-2', build() {
+    const { active, items } = app.reports, on = app.settings.report;
+    const intro = active ? `${active} açık, değerler kaydediliyor.` : on ? 'Oyun bekleniyor. En az 2 dakika süren oyunların raporu çıkar.' : 'Oyun raporu kapalı.';
+    return { el: [h('div', { class: 'head' }, h('div', {}, title('Oyun raporları', intro)), items.length ? h('button', { class: 'btn', onclick: e => confirmClick(e.target, 'Tümünü silmek için tekrar bas', () => send('reports-clear')) }, 'Raporları sil') : null),
+      on || items.length ? null : h('div', { class: 'card' }, h('p', { class: 'note' }, 'Açarsan her oyundan sonra süre, sıcaklık ve güç özeti burada görünür.'), h('div', { class: 'actions' }, h('button', { class: 'btn main', onclick: () => send('set:report:1') }, 'Oyun raporunu aç'))),
+      h('div', { class: 'grid' }, items.map(reportCard))], set() {} };
+  } },
+  settings: { name: 'Ayarlar', icon: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M9 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5', build() {
+    const v = app.settings, msg = h('p', { class: 'note' }), check = h('button', { class: 'btn', onclick: () => send('check') }, 'Güncelleme denetle'), go = h('button', { class: 'btn main', onclick: () => send('install') }, 'İndir ve yeniden başlat');
+    const devs = app.battery.map(b => b.name).join(', ');
+    return { el: [...title('Ayarlar', `Yüklü sürüm: ${app.version || 'örnek'}`), h('div', { class: 'grid' },
+      h('div', { class: 'card' }, h('h2', {}, 'Çalışma şekli'),
+        toggle('tray', 'Tepside çalış', 'Pencereyi kapatınca uygulama saatin yanındaki simgede çalışmaya devam eder.'),
+        toggle('autostart', 'Windows ile birlikte aç', v.tray ? 'Bilgisayar açılınca tepside sessizce başlar.' : 'Bilgisayar açılınca pencere de açılır. Sessiz başlaması için tepside çalışmayı da aç.'),
+        toggle('mini', 'Mini pencere', 'Hep üstte duran küçük gösterge. Sürükleyip istediğin monitöre koyabilirsin, çift tıklayınca bu pencere açılır.')),
+      extrasCard(),
+      h('div', { class: 'card' }, h('h2', {}, 'Oyunlar ve cihazlar'),
+        toggle('report', 'Oyun raporu', 'Oyunları yalnızca çalışan programların adından tanır, oyuna hiçbir şekilde dokunmaz.'),
+        v.report ? gamesBox() : null,
+        toggle('battery', 'Kablosuz cihazların pili', !v.battery ? 'Razer DeathAdder V3 Pro, Viper Ultimate ve HyperX Cloud III Wireless desteklenir.' : devs ? `Bulunan: ${devs}` : 'Desteklenen cihaz bulunamadı. Razer DeathAdder V3 Pro, Viper Ultimate ve HyperX Cloud III Wireless desteklenir.')),
+      h('div', { class: 'card' }, h('h2', {}, 'Güncelleme'), msg, h('div', { class: 'actions' }, go, check)),
       h('div', { class: 'card' }, h('h2', {}, 'Uygulama hakkında'), h('p', { class: 'note' }, 'Uygulama donanımı yalnızca okur, hiçbir ayarı değiştirmez. İnternete yalnızca güncellemeler ve sürücü kurulumu için bağlanır.'), h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => send('repo') }, 'GitHub sayfasını aç'))))],
       set() {
         const u = app.update;
@@ -230,6 +248,39 @@ const pages = {
   } },
 };
 function card(d) { return h('div', { class: 'card device' }, h('h2', {}, d.name), h('dl', {}, d.fields.map(f => [h('dt', {}, f.label), h('dd', {}, f.value)]).flat())); }
+function toggle(key, name, info) {
+  const on = !!app.settings[key];
+  return h('div', { class: 'toggle' }, h('div', {}, h('div', { class: 'name', id: 't-' + key }, name), h('div', { class: 'info' }, info)),
+    h('button', { class: 'switch', role: 'switch', id: 's-' + key, 'aria-checked': String(on), 'aria-labelledby': 't-' + key, onclick: () => send(`set:${key}:${on ? 0 : 1}`) }));
+}
+function gamesBox() {
+  const input = h('input', { id: 'game', placeholder: 'örnek: oyun.exe', maxlength: 80, 'aria-label': 'Oyunun program adı', spellcheck: 'false' });
+  return h('form', { class: 'games', onsubmit: e => { e.preventDefault(); if (input.value.trim()) send('game-add:' + input.value.trim()); } },
+    h('div', { class: 'info' }, 'CS2, LoL, World of Tanks, PUBG ve yaygın 20 kadar oyun hazır tanınır. Listede olmayan bir oyunun program adını ekleyebilirsin.'),
+    h('div', { class: 'addrow' }, input, h('button', { class: 'btn' }, 'Oyun ekle')),
+    app.settings.games.map(g => h('div', { class: 'addrow' }, h('span', { class: 'gname' }, g), h('button', { class: 'btn', type: 'button', onclick: () => send('game-remove:' + g) }, 'Çıkar'))));
+}
+function confirmClick(button, question, act) {
+  if (button.dataset.sure) return act();
+  const old = button.textContent; button.dataset.sure = '1'; button.textContent = question;
+  setTimeout(() => { delete button.dataset.sure; button.textContent = old; }, 4000);
+}
+function duration(sec) { const m = Math.floor(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk` : `${m} dk`; }
+function reportCard(r) {
+  const cell = (k, v, extra) => h('div', { class: 'stat' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v, extra ? h('small', {}, ' ' + extra) : null));
+  const both = (name, st, f) => st ? cell(name, f(st.average), `en fazla ${f(st.max)}`) : null;
+  return h('div', { class: 'card' }, h('div', { class: 'chart-head' }, h('h2', {}, r.game), h('span', { class: 'when' }, new Date(r.start).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))),
+    h('div', { class: 'stats' }, cell('Süre', duration(r.seconds)), both('Ekran kartı sıcaklığı', r.gpuTemp, deg), both('Ekran kartı gücü', r.gpuPower, watt), both('Ekran kartı kullanımı', r.gpuLoad, pct),
+      both('İşlemci sıcaklığı', r.cpuTemp, deg), both('İşlemci kullanımı', r.cpuLoad, pct), both('Bellek', r.memUsedGb, unit(null, 'GB', 1)),
+      r.gpuWh ? cell('Ekran kartının harcadığı', r.gpuWh >= 1000 ? `${fmt(r.gpuWh / 1000, 2)} kWh` : `${fmt(r.gpuWh)} Wh`) : null));
+}
+function batteryCard() {
+  return h('div', { class: 'card batteries' }, h('h2', {}, 'Kablosuz cihazlar'), h('div', { class: 'grid g2' }, app.battery.map(b => {
+    const m = meter(b.name), known = b.percent !== null && b.percent !== undefined;
+    m.set(known ? b.percent : 0, !b.online ? known ? `Uykuda, son %${b.percent}` : 'Uykuda ya da kapalı' : `%${b.percent}${b.charging ? ', şarj oluyor' : ''}`, b.online && !b.charging && b.percent <= 20);
+    return m.el;
+  })));
+}
 function extrasCard(home) {
   const later = () => { localStorage.setItem('hideExtras', '1'); send('extras-off'); app.view = null; draw(); };
   const { state, message } = app.extras, busy = state === 'starting' || state === 'installing', on = state === 'on';
@@ -265,6 +316,9 @@ function open(k) {
 // Sayfa yalnızca donanım yapısı değişince baştan kurulur; aksi halde değerler yerinde güncellenir.
 function shapeOf(x) {
   const base = [app.page, !!app.inventory, x.cpu.cores.length, x.gpus.map(g => g.id), x.disks.map(d => d.index), x.volumes.map(v => v.letter), x.net.map(n => n.id), !!x.fans, !!x.extra, app.extras];
+  if (app.page === 'home') base.push(app.battery);
+  if (app.page === 'settings') base.push(app.settings, app.battery.map(b => b.name));
+  if (app.page === 'reports') base.push(app.reports, app.settings.report);
   if (app.page === 'sensors') base.push(flatten(x).map(q => q.id));
   return JSON.stringify(base);
 }
@@ -275,7 +329,10 @@ function draw() {
   if (!app.view || shape !== app.shape) {
     document.getElementById('tip').hidden = true;
     app.view = pages[app.page].build(x); app.shape = shape;
+    // Bir anahtara basınca sayfa yeniden kurulur; odak aynı yerde kalsın.
+    const focus = page.contains(document.activeElement) && document.activeElement.id;
     page.replaceChildren(...app.view.el.filter(Boolean));
+    if (focus) document.getElementById(focus)?.focus();
   }
   app.view.set(x, app.history);
 }
@@ -286,8 +343,11 @@ function receive(m) {
     if (!document.hidden) draw();
   } else if (m.type === 'inventory') { app.inventory = m.devices; draw(); }
   else if (m.type === 'app') { app.version = m.version; text(document.getElementById('foot'), `Sürüm ${m.version}`); }
+  else if (m.type === 'settings') { app.settings = m; draw(); }
+  else if (m.type === 'battery') { app.battery = m.devices; draw(); }
+  else if (m.type === 'reports') { app.reports = m; draw(); }
   else if (m.type === 'extras') { app.extras = m; draw(); }
-  else if (m.type === 'update') { app.update = m; banner(); if (app.page === 'about') draw(); }
+  else if (m.type === 'update') { app.update = m; banner(); if (app.page === 'settings') draw(); }
 }
 nav(); draw();
 if (host) { host.addEventListener('message', e => receive(e.data)); send('ready'); }

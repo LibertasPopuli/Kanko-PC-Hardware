@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -12,18 +13,27 @@ sealed class MainForm : Form
     const string Host = "kanko.app";
     readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 17, 19) };
     readonly CancellationTokenSource _stop = new();
+    readonly Settings _settings = Settings.Load();
     readonly Updater _updater;
     readonly ExtraSensors _extra;
+    readonly GameTracker _games;
+    readonly NotifyIcon _tray = new() { Text = "Kanko PC Hardware" };
+    readonly EventWaitHandle _showSignal;
+    readonly AutoResetEvent _batteryNow = new(false);
     readonly string? _smoke;
-    // Kurulum klasörü güncellemede yenilendiği için veriler ayrı klasörde durur.
-    static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KankoPCHardware.Data");
-    bool _started;
+    // Arayüz sonradan açılırsa son durumları kaçırmasın diye tür başına son ileti saklanır.
+    readonly ConcurrentDictionary<string, string> _state = new();
+    MiniWindow? _mini;
+    bool _begun, _mayShow, _pageReady, _quitting, _extraStarted;
 
-    public MainForm(string? smoke)
+    public MainForm(bool hidden, string? smoke, EventWaitHandle showSignal)
     {
         _smoke = smoke;
-        _extra = new(s => Post(s), DataFolder);
-        _updater = new(s => Post(s), _extra.Stop);
+        _showSignal = showSignal;
+        _mayShow = !hidden;
+        _extra = new(s => Post(s.Type, s), Settings.DataFolder);
+        _updater = new(s => Post(s.Type, s), _extra.Stop);
+        _games = new(Path.Combine(Settings.DataFolder, "reports.json"), OnGame);
         Text = "Kanko PC Hardware";
         Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "app.ico"));
         BackColor = Color.FromArgb(14, 17, 19);
@@ -32,6 +42,67 @@ sealed class MainForm : Form
         ClientSize = new Size(1320, 860);
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(_web);
+
+        _tray.Icon = Icon;
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Aç", null, (_, _) => ShowMain());
+        menu.Items.Add("Mini pencere", null, (_, _) => Set("mini", !_settings.Mini));
+        menu.Items.Add("Çıkış", null, (_, _) => Quit());
+        _tray.ContextMenuStrip = menu;
+        _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+        _tray.BalloonTipClicked += (_, _) => ShowMain();
+    }
+
+    // Tepside başlarken pencere hiç gösterilmez, WebView2 de ilk açılışa kadar yüklenmez.
+    protected override void SetVisibleCore(bool value)
+    {
+        if (!_begun)
+        {
+            _begun = true;
+            if (!IsHandleCreated) CreateHandle();
+            Begin();
+        }
+        base.SetVisibleCore(value && _mayShow);
+    }
+
+    void Begin()
+    {
+        Post("app", new { type = "app", version = Application.ProductVersion.Split('+')[0] });
+        if (_smoke is not null) { _settings.Mini = _settings.Report = true; _ = SmokeAsync(_smoke); }
+        ApplySettings();
+        PostReports();
+        new Thread(SensorLoop) { IsBackground = true, Name = "Sensors" }.Start();
+        new Thread(BatteryLoop) { IsBackground = true, Name = "Batteries" }.Start();
+        _ = Task.Run(() => Post("inventory", new { type = "inventory", devices = Inventory.Collect() }));
+        _ = UpdateLoop();
+        ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Ui(ShowMain), null, -1, false);
+    }
+
+    void ShowMain()
+    {
+        if (_quitting) return;
+        _mayShow = true;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    void Quit()
+    {
+        Shutdown();
+        Application.ExitThread();
+    }
+
+    void Shutdown()
+    {
+        if (_quitting) return;
+        _quitting = true;
+        _games.Stop();
+        _stop.Cancel();
+        _batteryNow.Set();
+        _tray.Visible = false;
+        _tray.Dispose();
+        _extra.Stop();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -44,15 +115,12 @@ sealed class MainForm : Form
     protected override async void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        try
-        {
-            await _web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, DataFolder));
-        }
+        try { await _web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, Settings.DataFolder)); }
         catch (Exception ex)
         {
             if (_smoke is not null) { File.WriteAllText(_smoke + ".error.txt", ex.ToString()); Environment.Exit(1); }
             MessageBox.Show($"Arayüz açılamadı. Microsoft Edge WebView2 kurulu olmayabilir.\n\n{ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            Close();
+            Quit();
             return;
         }
         var core = _web.CoreWebView2;
@@ -69,35 +137,115 @@ sealed class MainForm : Form
 
     void OnMessage(string message)
     {
-        switch (message)
+        var parts = message.Split(':', 3);
+        switch (parts[0])
         {
-            case "ready" when !_started:
-                _started = true;
-                Post(new { type = "app", version = Application.ProductVersion.Split('+')[0] });
-                new Thread(SensorLoop) { IsBackground = true, Name = "Sensors" }.Start();
-                _ = Task.Run(() => Post(new { type = "inventory", devices = Inventory.Collect() }));
-                _ = UpdateLoop();
+            case "ready":
+                _pageReady = true;
+                foreach (var json in _state.Values) _web.CoreWebView2.PostWebMessageAsJson(json);
+                // Yönetici izni penceresi bilgisayar açılırken değil, uygulama görününce sorulur.
+                if (_extraStarted) break;
+                _extraStarted = true;
                 if (_smoke is not null) _extra.Enable(); else _extra.StartIfEnabled();
-                if (_smoke is not null) _ = SmokeAsync(_smoke);
                 break;
             case "check": _ = _updater.CheckAsync(); break;
             case "extras-on": _extra.Enable(); break;
             case "extras-off": _extra.Disable(); break;
             case "install": _ = _updater.InstallAsync(); break;
             case "repo": Process.Start(new ProcessStartInfo(Updater.Repo) { UseShellExecute = true }); break;
+            case "set" when parts.Length == 3: Set(parts[1], parts[2] == "1"); break;
+            case "game-add" when parts.Length > 1: AddGame(string.Join(':', parts[1..])); break;
+            case "game-remove" when parts.Length > 1: _settings.Games.Remove(parts[1]); ApplySettings(); break;
+            case "reports-clear": _games.Clear(); break;
         }
+    }
+
+    void Set(string name, bool on)
+    {
+        switch (name)
+        {
+            case "tray": _settings.Tray = on; break;
+            case "mini": _settings.Mini = on; break;
+            case "battery": _settings.Battery = on; _batteryNow.Set(); break;
+            case "report": _settings.Report = on; if (!on) _games.Stop(); break;
+            case "autostart": Log.Try("Windows ile açılma", 0, () => { Settings.Autostart = on; return 0; }); break;
+        }
+        ApplySettings();
+    }
+
+    void AddGame(string name)
+    {
+        name = name.Trim();
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        if (name.Length is 0 or > 80 || _settings.Games.Count >= 50 || _settings.Games.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
+        _settings.Games = [.. _settings.Games, name]; // tarama başka iş parçacığında sürdüğü için liste yerinde değiştirilmez
+        ApplySettings();
+    }
+
+    void ApplySettings()
+    {
+        _settings.Save();
+        _tray.Visible = _settings.Tray;
+        if (_settings.Mini && _mini is null)
+        {
+            _mini = new MiniWindow(_settings, ShowMain, () => Set("mini", false));
+            _mini.Show();
+        }
+        else if (!_settings.Mini && _mini is not null)
+        {
+            _mini.Dispose();
+            _mini = null;
+        }
+        Post("settings", new { type = "settings", _settings.Tray, _settings.Mini, _settings.Report, _settings.Battery, autostart = Log.Try("Windows ile açılma", false, () => Settings.Autostart), _settings.Games });
     }
 
     void SensorLoop()
     {
         using var hub = new SensorHub(() => _extra.Current);
         hub.Read(); // hız sayaçları ilk okumada boştur
-        while (!_stop.Token.WaitHandle.WaitOne(1000))
+        for (var tick = 0; !_stop.Token.WaitHandle.WaitOne(1000); tick++)
         {
-            try { Post(new { type = "sample", data = hub.Read() }); }
+            try
+            {
+                var sample = hub.Read();
+                var key = KeyValues.From(sample);
+                if (_settings.Report)
+                {
+                    if (tick % 5 == 0) _games.Scan(GameTracker.RunningProcesses(), _settings.Games, Environment.TickCount64 + Epoch);
+                    _games.Add(key, Environment.TickCount64 + Epoch);
+                }
+                Post("sample", new { type = "sample", data = sample });
+                Ui(() => { _mini?.Set(key); if (tick % 3 == 0) _tray.Text = TrayText(key); });
+            }
             catch (Exception e) { Log.Error("Örnekleme", e); }
         }
     }
+
+    // Saat ayarı değişse de süreler bozulmasın diye açılıştaki fark sabit tutulur.
+    static readonly long Epoch = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - Environment.TickCount64;
+
+    static string TrayText(KeyValues v) =>
+        "Kanko PC Hardware" + (v.GpuTemp is { } g ? $"\nEkran kartı {g:0} °C" : "") + (v.CpuTemp is { } c ? $"\nİşlemci {c:0} °C" : $"\nİşlemci %{v.CpuLoad:0}");
+
+    void BatteryLoop()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            var devices = _settings.Battery ? Log.Try("Piller", [], Batteries.Read) : [];
+            Post("battery", new { type = "battery", devices });
+            // Uyuyan cihaz uyanınca değer çabuk gelsin; yanıt varken cihazı boşuna meşgul etme.
+            _batteryNow.WaitOne(TimeSpan.FromSeconds(devices.Any(d => !d.Online) ? 30 : 120));
+        }
+    }
+
+    void OnGame(GameReport? finished)
+    {
+        PostReports();
+        if (finished is null) return;
+        Ui(() => { if (_settings.Tray && !_quitting) _tray.ShowBalloonTip(8000, $"{finished.Game} raporu", GameTracker.Summary(finished), ToolTipIcon.None); });
+    }
+
+    void PostReports() => Post("reports", new { type = "reports", active = _games.Active, items = _games.Reports });
 
     async Task UpdateLoop()
     {
@@ -109,28 +257,56 @@ sealed class MainForm : Form
         }
     }
 
+    /// <summary>Otomatik test: tepside başlar, sonra pencereyi açar, sayfaların yazılarını ve görüntüsünü kaydeder.</summary>
     async Task SmokeAsync(string file)
     {
+        await Task.Delay(4000);
+        ShowMain();
         await Task.Delay(40000);
+        async Task<string> Text() => JsonSerializer.Deserialize<string>(await _web.CoreWebView2.ExecuteScriptAsync("document.body.innerText"))!;
         using (var f = File.Create(file))
             await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f);
-        // Boş bir pencere de "açıldı" sayılmasın: sayfadaki yazılar test tarafından denetlenir.
-        File.WriteAllText(file + ".txt", JsonSerializer.Deserialize<string>(await _web.CoreWebView2.ExecuteScriptAsync("document.body.innerText")));
-        Close();
+        var text = await Text();
+        await _web.CoreWebView2.ExecuteScriptAsync("open('settings')");
+        await Task.Delay(1500);
+        File.WriteAllText(file + ".txt", text + "\n----\n" + await Text());
+        if (_mini is not null)
+        {
+            using var bmp = new Bitmap(_mini.Width, _mini.Height);
+            _mini.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size));
+            bmp.Save(Path.Combine(Path.GetDirectoryName(file)!, "mini.png"));
+        }
+        Quit();
     }
 
-    void Post(object message)
+    void Post(string type, object message)
     {
-        if (_stop.IsCancellationRequested || !IsHandleCreated) return;
         var json = JsonSerializer.Serialize(message, message.GetType(), Program.Json);
-        try { BeginInvoke(() => { if (!IsDisposed) _web.CoreWebView2?.PostWebMessageAsJson(json); }); }
+        if (type != "sample") _state[type] = json;
+        Ui(() => { if (_pageReady) _web.CoreWebView2?.PostWebMessageAsJson(json); });
+    }
+
+    void Ui(Action action)
+    {
+        if (_quitting || !IsHandleCreated) return;
+        try { BeginInvoke(() => { if (!_quitting && !IsDisposed) action(); }); }
         catch (InvalidOperationException) { } // pencere bu arada kapandı
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        _stop.Cancel();
-        _extra.Stop();
+        if (e.CloseReason == CloseReason.UserClosing && _settings.Tray && !_quitting)
+        {
+            e.Cancel = true;
+            Hide();
+            if (!_settings.TrayHintShown)
+            {
+                _settings.TrayHintShown = true;
+                _settings.Save();
+                _tray.ShowBalloonTip(6000, "Kanko arka planda çalışıyor", "Tamamen kapatmak için tepsideki simgeye sağ tıklayıp Çıkış'ı seç.", ToolTipIcon.None);
+            }
+        }
+        else Shutdown();
         base.OnFormClosing(e);
     }
 

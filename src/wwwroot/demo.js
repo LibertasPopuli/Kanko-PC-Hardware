@@ -24,6 +24,14 @@ receive({ type: 'inventory', devices: [
   { kind: 'ram', name: 'Örnek DDR5-6000', fields: [{ label: 'Boyut', value: '16 GB' }, { label: 'Yuva', value: 'DIMM_A2' }] }, { kind: 'ram', name: 'Örnek DDR5-6000', fields: [{ label: 'Boyut', value: '16 GB' }, { label: 'Yuva', value: 'DIMM_B2' }] },
   { kind: 'disk', index: 0, name: 'Örnek NVMe 1TB', fields: [{ label: 'Windows sağlık durumu', value: 'Sağlıklı' }] }, { kind: 'disk', index: 1, name: 'Örnek SATA SSD', fields: [{ label: 'Windows sağlık durumu', value: 'Sağlıklı' }] }] });
 if (demoExtras) receive({ type: 'extras', state: 'on' });
+if (!demoExtras) receive({ type: 'settings', battery: true, games: [] });
+else {
+  receive({ type: 'settings', tray: true, autostart: false, mini: true, report: true, battery: true, games: ['ornekoyun'] });
+  receive({ type: 'battery', devices: [{ name: 'Razer DeathAdder V3 Pro', kind: 'mouse', percent: 64, charging: false, online: true }, { name: 'HyperX Cloud III Wireless', kind: 'headset', percent: 18, charging: false, online: true }] });
+  receive({ type: 'reports', active: null, items: [
+    { game: 'Counter-Strike 2', start: Date.now() - 9e6, seconds: 6480, gpuTemp: { average: 66, max: 74 }, gpuPower: { average: 162, max: 208 }, gpuLoad: { average: 81, max: 99 }, cpuTemp: { average: 68, max: 83 }, cpuLoad: { average: 44, max: 78 }, memUsedGb: { average: 14.2, max: 15.1 }, gpuWh: 291 },
+    { game: 'PUBG', start: Date.now() - 9e7, seconds: 2520, gpuTemp: { average: 70, max: 77 }, gpuPower: { average: 188, max: 211 }, gpuLoad: { average: 94, max: 99 }, cpuTemp: null, cpuLoad: { average: 38, max: 66 }, memUsedGb: { average: 17.8, max: 18.9 }, gpuWh: 132 }] });
+}
 receive({ type: 'update', state: 'available', version: '1.1.0' });
 for (let i = 0; i < 120; i++) receive({ type: 'sample', data: fake(i, Date.now() - (120 - i) * 1000) });
 let step = 120;

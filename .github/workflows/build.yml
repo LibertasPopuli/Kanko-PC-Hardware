@@ -41,6 +41,8 @@ jobs:
           if ($text -notmatch 'süredir açık' -or $text -notmatch 'GB kullanılıyor') { throw 'Arayüz sensör verisi göstermiyor' }
           # Sürücü kurulumu, yardımcı süreç ve boru bağlantısı uçtan uca çalıştıysa bu göstergeler görünür.
           if ($text -notmatch 'İşlemci sıcaklığı' -or $text -notmatch 'Anakart sıcaklığı') { throw 'Ek sensörler açılmadı' }
+          foreach ($s in 'Tepside çalış','Mini pencere','Oyun raporu','Kablosuz cihazların pili') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
+          "MINI " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\test\mini.png"))
           if (Get-Process KankoPCHardware -ErrorAction SilentlyContinue) { throw 'Yardımcı süreç kapanmadı' }
       - uses: actions/upload-artifact@v4
         if: always()

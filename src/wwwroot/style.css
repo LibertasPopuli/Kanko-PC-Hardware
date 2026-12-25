@@ -102,3 +102,19 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; user-select: text; }
 .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 #banner { display: flex; align-items: center; gap: 16px; justify-content: space-between; max-width: 1280px; background: var(--raise); border: 1px solid var(--a); border-radius: 12px; padding: 12px 16px; margin-bottom: 20px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.toggle { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 12px 0; border-top: 1px solid var(--line); }
+h2 + .toggle { border-top: 0; padding-top: 0; }
+.card > .toggle:last-child { padding-bottom: 0; }
+.toggle .name { font-weight: 600; }
+.info { color: var(--soft); max-width: 68ch; }
+.switch { flex: none; width: 44px; height: 24px; border-radius: 12px; border: 1px solid #6b7976; background: var(--track); position: relative; cursor: pointer; padding: 0; transition: background .15s; }
+.switch::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--ink); transition: transform .15s; }
+.switch[aria-checked=true] { background: #18806a; border-color: #1fa583; }
+.switch[aria-checked=true]::after { transform: translateX(20px); }
+.games { display: grid; gap: 8px; padding: 0 0 14px; }
+.addrow { display: flex; gap: 10px; align-items: center; max-width: 420px; }
+.addrow input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid #3a454a; border-radius: 8px; padding: 7px 10px; user-select: text; }
+.gname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.batteries { margin-bottom: 14px; }
+.batteries .grid { margin: 0; gap: 14px 28px; }
+.when { color: var(--soft); font-size: 12.5px; white-space: nowrap; }
