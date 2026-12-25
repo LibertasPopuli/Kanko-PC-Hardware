@@ -1,6 +1,6 @@
 'use strict';
 const host = window.chrome?.webview;
-const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, widgets: [], fps: { state: 'off' }, battery: [], reports: { items: [] }, clips: [], convert: { files: [], targets: [], results: [], mb: 5 }, clipQuery: '', clipFound: null, islandTab: 'small', setTab: 'general', adding: null, help: new Set(), guide: 'home', settled: false, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
+const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, widgets: [], fps: { state: 'off' }, battery: [], reports: { items: [] }, clips: [], convert: { files: [], targets: [], results: [], mb: 5 }, clipQuery: '', clipFound: null, islandTab: 'small', setTab: 'general', help: new Set(), guide: 'home', settled: false, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
 const send = m => host?.postMessage(m);
 const A = 'var(--a)', B = 'var(--b)';
 
@@ -53,7 +53,7 @@ function coreRows(x) {
   return [...rows].sort((a, b) => a[0] - b[0]);
 }
 const devices = kind => (app.inventory || []).filter(d => d.kind === kind);
-const diskName = i => devices('disk').find(d => d.index === i)?.name || `Disk ${i}`;
+const diskName = d => [d.letters?.join(' '), devices('disk').find(q => q.index === d.index)?.name || `Disk ${d.index}`].filter(Boolean).join(' ');
 const field = (d, label) => d?.fields.find(f => f.label === label)?.value;
 const fanName = i => app.settings.fanNames?.[i] || `Fan ${i + 1}`;
 const volt = v => v === undefined ? '–' : fmt(v, 3) + ' V';
@@ -80,7 +80,7 @@ function flatten(x) {
     put(g.name, q.id, `${q.name}, ${(kinds[q.type] || q.type).toLocaleLowerCase('tr')}`, q.type === 'Throughput' ? q.value / 2 ** 20 : q.value, u, d);
   }
   for (const k of x.disks) {
-    const n = diskName(k.index);
+    const n = diskName(k);
     put(n, `dt${k.index}`, 'Sıcaklık', k.temp, '°C'); put(n, `da${k.index}`, 'Etkin süre', k.active, '%');
     put(n, `dr${k.index}`, 'Okuma', k.read / 2 ** 20, 'MB/sn', 1); put(n, `dw${k.index}`, 'Yazma', k.write / 2 ** 20, 'MB/sn', 1);
   }
@@ -119,7 +119,7 @@ const tabRow = (label, list, now, go) => h('div', { class: 'views', role: 'group
 const title = (name, sub) => hardware.includes(app.page)
   ? [h('h1', {}, 'Donanım'), tabRow('Donanım bölümleri', hardware.map(k => [k, pages[k].name]), app.page, open), sub ? h('p', { class: 'sub' }, sub) : null]
   : [h('h1', {}, name), sub ? h('p', { class: 'sub' }, sub) : null];
-const cpuChart = () => chart('İşlemci kullanımı', [{ color: A, get: p => p.cpu.load }], { max: 100, format: pct });
+const cpuChart = () => chart('Kullanım', [{ color: A, get: p => p.cpu.load }], { max: 100, format: pct });
 
 const pages = {
   home: { name: 'Genel bakış', build() {
@@ -179,7 +179,7 @@ const pages = {
   gpu: { name: 'Ekran kartı', build(x) {
     const k0 = gpuOf(x);
     if (!k0) return { el: [...title('Ekran kartı', ''), h('div', { class: 'card' }, h('p', { class: 'note' }, 'Okunabilen bir ekran kartı bulunamadı.'))], set() {} };
-    const st = stats({ temp: 'Sıcaklık', hot: 'En sıcak nokta', mem: 'Bellek sıcaklığı', power: 'Güç', volt: 'Voltaj', load: 'Kullanım', clock: 'Çekirdek hızı', memClock: 'Bellek hızı', fan: 'Fan', vram: 'Ekran belleği' });
+    const st = stats({ temp: 'Sıcaklık', hot: 'En sıcak nokta', mem: 'Bellek sıcaklığı', power: 'Güç', volt: 'Voltaj', load: 'Kullanım', clock: 'Çekirdek hızı', memClock: 'Bellek hızı', fan: 'Fan', vram: 'Bellek' });
     const line = (n, f, o) => chart(n, [{ color: A, get: p => f(gpuOf(p)) }], o);
     const c = [line('Sıcaklık', gpu.temp, { max: 100, format: deg }), line('Güç', gpu.power, { min: 100, format: watt }),
       line('Kullanım', gpu.load, { max: 100, format: pct }), line('Çekirdek hızı', gpu.clock, { min: 1000, format: ghz })];
@@ -194,7 +194,7 @@ const pages = {
   } },
   mem: { name: 'Bellek', build() {
     const st = stats({ used: 'Kullanılan', free: 'Boş', total: 'Toplam', commit: 'Ayrılan' });
-    const c = chart('Bellek kullanımı', [{ color: A, get: p => p.mem.used / p.mem.total * 100 }], { max: 100, format: pct });
+    const c = chart('Kullanım', [{ color: A, get: p => p.mem.used / p.mem.total * 100 }], { max: 100, format: pct });
     return { el: [...title('Bellek', `${devices('ram').length || ''} modül`.trim()), h('div', { class: 'grid' }, h('div', { class: 'card' }, st.el), c.el), h('div', { class: 'grid g2' }, devices('ram').map(card))],
       set(x, hist) { st.set({ used: bytes(x.mem.used), free: bytes(x.mem.total - x.mem.used), total: bytes(x.mem.total), commit: bytes(x.mem.commitUsed) }); c.set(hist); } };
   } },
@@ -202,11 +202,11 @@ const pages = {
     const vols = x.volumes.map(v => meter(`${v.letter} ${v.label}`));
     const ds = x.disks.map(d => {
       const st = stats({ temp: 'Sıcaklık', active: 'Etkin süre', health: 'Windows sağlık durumu' }), get = (p, k) => p.disks.find(q => q.index === d.index)?.[k];
-      const c = chart(diskName(d.index), [{ name: 'Okuma', color: A, get: p => get(p, 'read') }, { name: 'Yazma', color: B, get: p => get(p, 'write') }], { min: 2 ** 20, format: v => rate(v ?? 0) });
+      const c = chart(diskName(d), [{ name: 'Okuma', color: A, get: p => get(p, 'read') }, { name: 'Yazma', color: B, get: p => get(p, 'write') }], { min: 2 ** 20, format: v => rate(v ?? 0) });
       st.el.style.marginTop = '14px'; c.el.append(st.el);
       return { el: c.el, set(y, hist) { const q = y.disks.find(z => z.index === d.index); c.set(hist); if (q) st.set({ temp: deg(q.temp ?? undefined), active: pct(q.active), health: field(devices('disk').find(z => z.index === d.index), 'Windows sağlık durumu') || '–' }); } };
     });
-    return { el: [...title('Depolama', 'Doluluk, hız ve sıcaklık'), h('div', { class: 'grid' }, h('div', { class: 'card' }, h('h2', {}, 'Doluluk'), h('div', { class: 'stack' }, vols.map(q => q.el)))), h('div', { class: 'grid g2' }, ds.map(q => q.el))],
+    return { el: [...title('Depolama', ''), h('div', { class: 'grid' }, h('div', { class: 'card' }, h('h2', {}, 'Doluluk'), h('div', { class: 'stack' }, vols.map(q => q.el)))), h('div', { class: 'grid g2' }, ds.map(q => q.el))],
       set(y, hist) {
         y.volumes.forEach((v, i) => { const p = v.used / v.total * 100; vols[i]?.set(p, `${bytes(v.used)} / ${bytes(v.total)}`, p > 90); });
         ds.forEach(q => q.set(y, hist));
@@ -377,20 +377,25 @@ function toggle(key, name, info, more) {
 }
 const redraw = () => { app.view = null; draw(); };
 function goSettings(tab) { app.setTab = tab; if (app.page === 'settings') { redraw(); document.querySelector('main').scrollTop = 0; } else open('settings'); }
-// Önce yalnızca seçili değerler görünür; "Değer ekle" bütün listeyi açar.
+// Her parça bir satır: solda adı, sağında seçenekleri. Başlıkta yazan, seçenekte tekrar edilmez.
 function itemPicker(list, chosen, max) {
-  const names = { tool: 'Araçlar', fps: 'Oyun', cpu: 'İşlemci', gpu: 'Ekran kartı', mem: 'Bellek', board: 'Anakart', net: 'İnternet', vol: 'Disk doluluğu', disk: 'Disk sıcaklığı', fan: 'Fanlar', bat: 'Piller' };
-  const all = app.widgets.filter(w => w.group !== 'tool' || list !== 'small'), groups = new Map(), adding = app.adding === list;
+  const names = { tool: 'Araçlar', fps: 'Oyun', cpu: 'İşlemci', gpu: 'Ekran kartı', mem: 'Bellek', board: 'Anakart', net: 'İnternet', disk: 'Disk sıcaklığı', fan: 'Fanlar', bat: 'Piller' };
+  const spun = w => !w.key.startsWith('fan:') || chosen.includes(w.key) || app.stats.get('fr' + w.key.slice(4))?.max > 0; // boş kanallar görünmesin
+  const all = app.widgets.filter(w => (w.group !== 'tool' || list !== 'small') && spun(w)), groups = new Map(), m = app.history.at(-1)?.mem;
   for (const w of all) groups.set(w.group, [...(groups.get(w.group) || []), w]);
   if (!groups.size) return h('p', { class: 'info' }, 'Değerler hazırlanıyor…');
-  const off = w => w.key === 'clip' ? !app.settings.clip : w.key !== 'fps' && w.note && app.extras.state !== 'on';
-  return h('div', {}, h('div', { class: 'chips' }, all.filter(w => chosen.includes(w.key)).map(w => h('button', { class: 'chip', id: `x-${list}-${w.key}`, 'aria-label': `${w.name}, çıkar`, title: 'Çıkar', onclick: () => send(`item:${list}:0:${w.key}`) }, w.name, h('span', { 'aria-hidden': 'true' }, '×'))),
-      h('button', { class: 'chip add', id: 'add-' + list, 'aria-expanded': String(adding), onclick: () => { app.adding = adding ? null : list; redraw(); } }, adding ? 'Listeyi kapat' : '+ Değer ekle')),
-    adding ? h('div', { class: 'picker' }, [...groups].map(([g, items]) => h('div', { class: 'pick' }, h('div', { class: 'pickhead' }, names[g] || g), items.map(w => {
+  const locked = all.some(w => w.sensors) && app.extras.state !== 'on', noClip = all.some(w => w.key === 'clip') && !app.settings.clip;
+  const example = w => !m ? '' : w.key === 'mem' ? ` (${pct(m.used / m.total * 100)})` : w.key === 'memGb' ? ` (${bytes(m.used)})` : '';
+  return h('div', {}, h('div', { class: 'picker' }, [...groups].map(([g, items]) => {
+    const head = names[g] || `${g.slice(4)} diski`;
+    return h('div', { class: 'pick', role: 'group', 'aria-label': head }, h('div', { class: 'pickhead' }, head), h('div', { class: 'opts' }, items.map(w => {
       const on = chosen.includes(w.key);
-      return h('label', { class: 'pickrow' }, h('input', { type: 'checkbox', id: `i-${list}-${w.key}`, checked: on, disabled: !on && max && chosen.length >= max, onchange: e => send(`item:${list}:${e.target.checked ? 1 : 0}:${w.key}`) }),
-        h('span', {}, w.name, off(w) || w.key === 'fps' ? h('small', {}, w.note) : null));
-    })))) : null);
+      return h('label', { class: w.sensors && locked || w.key === 'clip' && noClip ? 'off' : null }, h('input', { type: 'checkbox', id: `i-${list}-${w.key}`, checked: on, disabled: !on && max && chosen.length >= max, onchange: e => send(`item:${list}:${e.target.checked ? 1 : 0}:${w.key}`) }), w.name + example(w));
+    })));
+  })),
+    locked ? h('p', { class: 'info picknote' }, 'Soluk değerler için işlemci ve anakart sensörleri açık olmalı. ', h('button', { class: 'link', id: 'to-sensors-' + list, onclick: () => goSettings('devices') }, 'Sensör ayarına git')) : null,
+    noClip ? h('p', { class: 'info picknote' }, 'Pano’nun görünmesi için geçmişi açık olmalı. ', h('button', { class: 'link', id: 'to-clip-' + list, onclick: () => goSettings('tools') }, 'Pano ayarına git')) : null,
+    all.some(w => w.key === 'fps') && !chosen.includes('fps') ? h('p', { class: 'info picknote' }, 'FPS yönetici izni ister.') : null);
 }
 function fpsStatus(...lists) {
   if (!lists.some(l => l.includes('fps'))) return null;
@@ -442,9 +447,10 @@ function reportCard(r) {
   const cell = (k, v, extra) => h('div', { class: 'stat' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v, extra ? h('small', {}, ' ' + extra) : null));
   const both = (name, st, f) => st ? cell(name, f(st.average), `en fazla ${f(st.max)}`) : null;
   return h('div', { class: 'card' }, h('div', { class: 'chart-head' }, h('h2', {}, r.game), h('span', { class: 'when' }, new Date(r.start).toLocaleString('tr-TR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))),
-    h('div', { class: 'stats' }, cell('Süre', duration(r.seconds)), both('FPS', r.fps, unit(null, '', 0)), both('Ekran kartı sıcaklığı', r.gpuTemp, deg), both('Ekran kartı gücü', r.gpuPower, watt), both('Ekran kartı kullanımı', r.gpuLoad, pct),
-      both('İşlemci sıcaklığı', r.cpuTemp, deg), both('İşlemci kullanımı', r.cpuLoad, pct), both('Bellek', r.memUsedGb, unit(null, 'GB', 1)),
-      r.gpuWh ? cell('Ekran kartının harcadığı', r.gpuWh >= 1000 ? `${fmt(r.gpuWh / 1000, 2)} kWh` : `${fmt(r.gpuWh)} Wh`) : null));
+    [['Oyun', cell('Süre', duration(r.seconds)), both('FPS', r.fps, unit(null, '', 0))],
+      ['Ekran kartı', both('Sıcaklık', r.gpuTemp, deg), both('Güç', r.gpuPower, watt), both('Kullanım', r.gpuLoad, pct), r.gpuWh ? cell('Harcadığı', r.gpuWh >= 1000 ? `${fmt(r.gpuWh / 1000, 2)} kWh` : `${fmt(r.gpuWh)} Wh`) : null],
+      ['İşlemci', both('Sıcaklık', r.cpuTemp, deg), both('Kullanım', r.cpuLoad, pct)],
+      ['Bellek', both('Kullanılan', r.memUsedGb, unit(null, 'GB', 1))]].filter(q => q.slice(1).some(Boolean)).map(([name, ...cells]) => h('div', { class: 'rep' }, h('b', {}, name), h('div', { class: 'stats' }, cells))));
 }
 function batteryCard() {
   return h('div', { class: 'card batteries' }, h('h2', {}, 'Kablosuz cihazlar'), h('div', { class: 'grid g2' }, app.battery.map(b => {
@@ -494,7 +500,7 @@ function shapeOf(x) {
   const base = [app.page, !!app.inventory, x.cpu.cores.length, x.gpus.map(g => g.id), x.disks.map(d => d.index), x.volumes.map(v => v.letter), x.net.map(n => n.id), !!x.fans, !!x.extra, app.extras];
   if (app.page === 'hw') base.push(app.battery);
   if (app.page === 'guide') base.push(app.settings.island, app.settings.mini, app.settings.clip, app.settings.report);
-  if (app.page === 'settings') base.push(app.settings, app.convert.folder, app.battery.map(b => b.name), app.widgets, app.fps);
+  if (app.page === 'settings') base.push(app.settings, app.convert.folder, app.battery.map(b => b.name), app.widgets, app.fps, x.fans?.rpm.filter(Boolean).length);
   if (app.page === 'clip') base.push(app.settings.clip, app.settings.clipPaused, app.settings.tray);
   if (app.page === 'convert') base.push({ ...app.convert, mb: 0 }); // sınır değişince sayfa kurulmaz, yoksa o sırada basılan düğme boşa gider
   if (app.page === 'reports') base.push(app.reports, app.settings.report);

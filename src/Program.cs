@@ -78,11 +78,11 @@ static class Program
         Check(t.Reports.Count == 1, "kısa oturum kaydedilmemeli");
 
         Check(Math.Abs(FpsCounter.Rate([.. Enumerable.Range(0, 145).Select(i => i * 1000 / 144.0)]) - 144) < 0.01, "FPS hesabı");
-        var s = new Sample(0, 0, new(40, 5000, []), new(16L << 30, 32L << 30, 0, 0), [], [], [new("C:", "", 95, 100)], [], new([900, 0], [40, 40]), null);
-        var cat = Widgets.WidgetData.Catalog(s, KeyValues.From(s), [new("Razer Fare", "mouse", 15, false, true)], i => "Disk", i => "Arka");
-        var cells = Widgets.WidgetData.Cells(cat, ["fps", "cpuLoad", "cpuTemp", "mem", "memGb", "vol:C:", "fan:0", "bat:Razer Fare", "yok"]);
+        var s = new Sample(0, 0, new(40, 5000, []), new(16L << 30, 32L << 30, 0, 0), [], [new(0, 0, 0, 0, 41, ["C:", "D:"])], [new("C:", "", 95, 100)], [], new([900, 0], [40, 40]), null);
+        var cat = Widgets.WidgetData.Catalog(s, KeyValues.From(s), [new("Razer Fare", "mouse", 15, false, true)], i => "Arka");
+        var cells = Widgets.WidgetData.Cells(cat, ["fps", "cpuLoad", "cpuTemp", "mem", "memGb", "vol:C:", "diskTemp:0", "fan:0", "bat:Razer Fare", "yok"]);
         Check(string.Join("|", cells.Select(c => c.Label + "=" + string.Join(",", c.Values.Select(v => v.Value + v.Level)))) ==
-            "FPS=–0|İşlemci=%400|Bellek=%500,16,0 GB0|C: disk=%951|Arka=900 RPM0|Fare=%151", "gösterge içeriği");
+            "FPS=–0|İşlemci=%400|Bellek=%500,16,0 GB0|C: disk=%951|C: D: sıcaklık=41°0|Arka=900 RPM0|Fare=%151", "gösterge içeriği");
 
         TestBatteries();
         TestClips();

@@ -404,7 +404,7 @@ sealed class MainForm : Form
                     _games.Add(key, Environment.TickCount64 + Epoch);
                 }
                 Post("sample", new { type = "sample", data = sample });
-                var catalog = WidgetData.Catalog(sample, key, _batteries, i => _devices.Find(d => d.Kind == "disk" && d.Index == i)?.Name ?? $"Disk {i}", _settings.FanName);
+                var catalog = WidgetData.Catalog(sample, key, _batteries, _settings.FanName);
                 PostCatalog(catalog);
                 var (mini, small) = (WidgetData.Cells(catalog, _settings.MiniItems), WidgetData.Cells(catalog, _settings.IslandSmall));
                 var pages = _settings.Pages.Select(p => new PageView(p.Id, p.Name, WidgetData.Cells(catalog, p.Items), p.Items.Contains(WidgetData.Clip), p.Items.Contains(WidgetData.Convert))).ToList();
@@ -429,7 +429,7 @@ sealed class MainForm : Form
     // Ayarlar sayfası seçilebilir değerlerin listesini buradan alır; yalnızca liste değişince gönderilir.
     void PostCatalog(List<WidgetItem> catalog)
     {
-        var items = catalog.Select(i => new { i.Key, i.Name, i.Note, group = i.Group.Split(':')[0] }).ToList();
+        var items = catalog.Select(i => new { i.Key, i.Name, i.Sensors, group = i.Group.StartsWith("vol:") ? i.Group : i.Group.Split(':')[0] }).ToList();
         var json = JsonSerializer.Serialize(items, Program.Json);
         if (json == _catalog) return;
         _catalog = json;

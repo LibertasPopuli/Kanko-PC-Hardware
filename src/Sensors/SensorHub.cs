@@ -6,7 +6,7 @@ namespace Kanko.Sensors;
 record CoreLoad(string Id, double Load, double Clock);
 record CpuSample(double Load, double Clock, List<CoreLoad> Cores);
 record MemSample(ulong Used, ulong Total, ulong CommitUsed, ulong CommitTotal);
-record DiskSample(int Index, double Read, double Write, double Active, int? Temp);
+record DiskSample(int Index, double Read, double Write, double Active, int? Temp, string[] Letters);
 record VolumeSample(string Letter, string Label, long Used, long Total);
 record NetSample(string Id, string Name, string Device, double Down, double Up, long LinkSpeed);
 record Sample(long Time, long UptimeMs, CpuSample Cpu, MemSample Mem, List<GpuSample> Gpus, List<DiskSample> Disks,
@@ -89,7 +89,7 @@ sealed class SensorHub : IDisposable
         foreach (var id in read.Keys)
             if (int.TryParse(id.Split(' ')[0], out var index)) // "0 C: D:"
                 list.Add(new(index, read[id], write.GetValueOrDefault(id),
-                    Math.Clamp(100 - idle.GetValueOrDefault(id, 100), 0, 100), DiskTemperature.Read(index)));
+                    Math.Clamp(100 - idle.GetValueOrDefault(id, 100), 0, 100), DiskTemperature.Read(index), id.Split(' ')[1..]));
         return [.. list.OrderBy(d => d.Index)];
     }
 

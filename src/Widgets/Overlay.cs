@@ -204,7 +204,7 @@ abstract class Overlay : Form
     protected static Color LevelColor(int level) => level switch { 2 => Hot, 1 => Warm, _ => Ink };
     // Uygulamanın yazı tipi; yüklenemezse Windows'unki.
     static readonly System.Drawing.Text.PrivateFontCollection Fonts = new();
-    static readonly FontFamily BoldFamily = LoadFont("Figtree-SemiBold.ttf", "Segoe UI Semibold"), PlainFamily = LoadFont("Figtree-Regular.ttf", "Segoe UI");
+    static readonly FontFamily BoldFamily = LoadFont("Inter-SemiBold.ttf", "Segoe UI Semibold"), PlainFamily = LoadFont("Inter-Regular.ttf", "Segoe UI");
     static FontFamily LoadFont(string file, string fallback) => Log.Try("Yazı tipi", new FontFamily(fallback), () =>
     {
         var before = Fonts.Families.Select(f => f.Name).ToHashSet();

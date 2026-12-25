@@ -44,7 +44,7 @@ jobs:
           foreach ($s in 'Bu sürümde yeni','GORULDU=True','tek yerde','Sonraki: Donanım') { if ($k -notmatch $s) { $k; throw "Karşılama ekranlarında yok: $s" } }
           if ($text -cnotmatch '(?m)^Anakart\r?$' -or $text -notmatch 'Sensörler okunuyor') { throw 'Ek sensörler açılmadı' }
           foreach ($s in 'Tepside çalış','Mini pencereyi göster','Oyun raporu','Kablosuz cihazların pili','Kayıtlar ne kadar dursun','Kayıt klasörü') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
-          foreach ($s in 'Adada görünenler','Görünenler') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
+          foreach ($s in 'Adada görünenler','Görünenler','Boş alan','Miktar') { if ($text -notmatch $s) { throw "Ayarlar sayfasında yok: $s" } }
           $pano = Get-Content test/window.png.pano.txt -Raw -Encoding utf8
           $pano
           foreach ($s in 'text:Sayın müvekkil, duruşma günü 14 Ocak saat 10.30:True','link:github.com/LibertasPopuli/Kanko-PC-Hardware:False','image:Resim 320×200:False','PANO GERI: Sayın müvekkil, / duruşma') { if (-not $pano.Contains($s)) { throw "Pano kaydı yok: $s" } }
