@@ -78,7 +78,7 @@ h3 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
 .stat .v { font-size: 23px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .stat .v small { font-size: 13px; font-weight: 400; color: var(--soft); }
 
-.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; margin-bottom: 10px; }
 .chart-head h2 { margin: 0; }
 .legend { display: flex; white-space: nowrap; gap: 16px; font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .legend b { font-size: 15px; font-weight: 600; color: var(--ink); }
