@@ -165,3 +165,24 @@ select { font: inherit; color: inherit; background: var(--raise); border: 1px so
 .pagebar label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .pagebar input { width: 170px; background: var(--card); border: 1px solid #3a454a; border-radius: 8px; padding: 6px 10px; font-weight: 400; user-select: text; }
 .gap { margin: 0 0 14px; }
+
+.drop { width: 100%; display: grid; gap: 6px; place-items: center; padding: 52px 20px; margin-bottom: 20px; border: 1.5px dashed #56646a; border-radius: 14px; background: var(--card); cursor: pointer; }
+.drop strong { font-size: 16px; } .drop span { color: var(--soft); }
+.drop.small { padding: 16px 20px; } .drop.small strong { font-size: 14px; }
+.drop:hover:not(:disabled), .dropping .drop { border-color: var(--a); background: #15241f; }
+.drop:disabled { opacity: .55; cursor: default; }
+.conv { margin-bottom: 22px; } .conv h3 { margin: 18px 0 0; }
+.files { margin: 14px 0 0; padding: 0; list-style: none; max-height: 260px; overflow-y: auto; }
+.files li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 7px 0; border-top: 1px solid var(--line); }
+.files span { min-width: 0; overflow-wrap: anywhere; }
+.files .mini { flex: none; }
+.actions.wrap { flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.order { margin-top: 10px; }
+.limit { display: flex; align-items: center; gap: 8px; color: var(--soft); }
+.mb { width: 64px; background: var(--bg); color: var(--ink); border: 1px solid #3a454a; border-radius: 8px; padding: 7px 10px; user-select: text; }
+.working { margin-top: 16px; } .working p { margin: 0 0 8px; }
+.progress { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; } .progress i { display: block; height: 100%; border-radius: 3px; background: var(--a); }
+.result .body { cursor: default; } .result:has(.body:hover) { background: var(--card); }
+.result strong { display: block; font-weight: 600; overflow-wrap: anywhere; } .result small { color: var(--soft); font-size: 13px; } .bad { color: var(--hot); }
+.field.last { padding-bottom: 14px; } .path { overflow-wrap: anywhere; user-select: text; }
+.hints { margin: 14px 0 0; padding-left: 18px; color: var(--soft); display: grid; gap: 4px; }

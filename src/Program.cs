@@ -86,6 +86,7 @@ static class Program
 
         TestBatteries();
         TestClips();
+        TestDocuments();
         var q = Razer.Request(0x80);
         Check(q.Length == 91 && q[89] == (0x02 ^ 0x07 ^ 0x80), "Razer sağlama toplamı");
     }
@@ -143,6 +144,56 @@ static class Program
         public byte[]? Receive(int milliseconds) { if (_replies.TryDequeue(out var r)) return r; Thread.Sleep(5); return null; }
         public byte[]? GetFeature(byte id, int length) => answer([id]);
         public bool SetFeature(byte[] report) { Send(report); return true; }
+    }
+
+    /// <summary>Otomatik testlerde kullanılan küçük dilekçe.</summary>
+    public static Documents.Doc SampleDoc()
+    {
+        using var bmp = new Bitmap(200, 100);
+        using (var g = Graphics.FromImage(bmp)) g.Clear(Color.SteelBlue);
+        using var png = new MemoryStream();
+        bmp.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+        var table = new Documents.Table { Columns = [1, 2] };
+        table.Rows.Add(new() { Cells = [new() { Down = 2, Paras = [new() { Runs = [new("Birleşik")] }] }, new() { Paras = [new() { Runs = [new("Üst")] }] }] });
+        table.Rows.Add(new() { Cells = [new() { Paras = [new() { Runs = [new("Alt")] }] }] });
+        return new()
+        {
+            PageNumbers = true, Header = [new() { Runs = [new("Örnek Büro")] }],
+            Body = [new Documents.Para { Align = Documents.Align.Center, Runs = [new("ÖRNEK MAHKEMESİ'NE") { Bold = true, Size = 14 }] }, new Documents.Para { Runs = [new("DAVACI\t: ğüşıöç İĞÜŞÖÇ") { Underline = true }] },
+                new Documents.Para { Align = Documents.Align.Justify, First = 35, Runs = [new(string.Concat(Enumerable.Repeat("Sözleşme uyarınca bedel ödenmemiştir. ", 12)).Trim())] }, table,
+                new Documents.Para { Runs = [new("") { Image = new(png.ToArray(), 150, 75) }] }, new Documents.PageBreak(), new Documents.Para { Runs = [new("İkinci sayfa")] }],
+        };
+    }
+
+    static void TestDocuments()
+    {
+        string Text(Documents.Doc d) => string.Join("|", d.Text().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+        var original = Text(SampleDoc());
+        Check(original.Contains("ÖRNEK MAHKEMESİ'NE") && original.Contains("Birleşik") && original.Contains("İkinci sayfa"), "örnek belge");
+        var udf = Documents.Udf.Read(Documents.Udf.Write(SampleDoc()));
+        Check(Text(udf) == original && udf.PageNumbers && udf.Body.OfType<Documents.PageBreak>().Count() == 1, "UDF gidiş dönüş: " + Text(udf));
+        Check(((Documents.Para)udf.Body[0]) is { Align: Documents.Align.Center } p && p.Runs[0] is { Bold: true, Size: 14 } && udf.Body.OfType<Documents.Para>().Any(x => x.Runs.Any(r => r.Image is not null)), "UDF biçimi");
+        var docx = Documents.Docx.Read(Documents.Docx.Write(SampleDoc()));
+        Check(Text(docx) == original && docx.PageNumbers && docx.Header.Count == 1 && docx.Body.OfType<Documents.Table>().Single().Rows[1].Cells[0].Continued, "Word gidiş dönüş: " + Text(docx));
+
+        using var noise = new Bitmap(1600, 1200);
+        var random = new Random(1);
+        for (var y = 0; y < 1200; y += 4) for (var x = 0; x < 1600; x += 4) noise.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
+        using var s = new MemoryStream();
+        noise.Save(s, System.Drawing.Imaging.ImageFormat.Png);
+        var png = s.ToArray();
+        foreach (var t in (string[])["jpg", "webp", "tiff"]) Check(Documents.Images.To(Documents.Images.To(png, t)[0], "png").Count == 1, "resim " + t);
+        Check(Documents.Images.Shrink(png, 100_000) is { Length: > 1000 and <= 100_000 }, "resim küçültme");
+        var one = Documents.Pdf.FromImage(png);
+        var two = Documents.Pdf.Merge([one, one]);
+        var count = 0;
+        Documents.Pdf.ToImages(two, false, (_, n, data) => { count++; using var i = Image.FromStream(new MemoryStream(data)); Check(n == 2 && i.Width > i.Height && i.Width > 1000, "PDF sayfası resmi"); });
+        Check(count == 2, "PDF birleştirme");
+        var big = Documents.Pdf.FromImage(Documents.Images.To(png, "jpg")[0]);
+        Check(Documents.Pdf.Shrink(big, big.Length / 3) is { Reached: true }, "PDF küçültme");
+        try { Documents.Pdf.Read(two); Check(false, "taranmış PDF"); } catch (Documents.ConvertException) { }
+        try { Documents.Udf.Read([1, 2, 3]); Check(false, "bozuk UDF"); } catch (Documents.ConvertException) { }
+        Check(string.Join(",", Documents.Converter.Targets(["a.pdf", "b.PDF"]).Select(t => t.Id)) == "docx,udf,txt,jpg,png,merge,shrink" && Documents.Converter.Targets(["a.docx", "b.jpg"]).Select(t => t.Id).SequenceEqual(["pdf", "merge"]) && Documents.Converter.Targets(["a.exe"]).Count == 0, "dönüşüm seçenekleri");
     }
 
     static void TestBatteries()

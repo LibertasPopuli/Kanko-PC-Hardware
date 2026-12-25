@@ -1,6 +1,6 @@
 'use strict';
 const host = window.chrome?.webview;
-const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, widgets: [], fps: { state: 'off' }, battery: [], reports: { items: [] }, clips: [], clipQuery: '', clipFound: null, islandTab: 'small', history: [], stats: new Map(), page: 'home', view: null, shape: '' };
+const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, widgets: [], fps: { state: 'off' }, battery: [], reports: { items: [] }, clips: [], convert: { files: [], targets: [], results: [], mb: 5 }, clipQuery: '', clipFound: null, islandTab: 'small', history: [], stats: new Map(), page: 'home', view: null, shape: '' };
 const send = m => host?.postMessage(m);
 const A = 'var(--a)', B = 'var(--b)';
 
@@ -218,6 +218,27 @@ const pages = {
     if (!app.inventory) return { el: [...title('Donanım', 'Donanım listesi hazırlanıyor…')], set() {} };
     return { el: [...title('Donanım', 'Bu bilgisayarda takılı parçalar'), ...Object.entries(names).filter(([k]) => devices(k).length).map(([k, n]) => [h('h2', {}, n), h('div', { class: 'grid g2' }, devices(k).map(card))]).flat()], set() {} };
   } },
+  convert: { name: 'Dönüştür', icon: 'M6 3h8l4 4v5M14 3v4h4M6 3v18h5M14 17h7m-3-3 3 3-3 3', build() {
+    const c = app.convert, one = c.files.length === 1;
+    const zone = h('button', { class: 'drop' + (c.files.length ? ' small' : ''), id: 'conv-pick', disabled: c.busy, onclick: () => send('conv-pick') }, h('strong', {}, c.files.length ? 'Dosya ekle' : 'Dosyaları buraya bırak ya da tıklayıp seç'), h('span', {}, c.files.length ? 'Bırak ya da tıkla' : 'PDF, Word, UDF, metin, JPG, PNG, WEBP, HEIC, TIFF, BMP, GIF'));
+    const size = h('input', { id: 'conv-mb', class: 'mb', inputmode: 'decimal', value: String(c.mb).replace('.', ','), disabled: c.busy, 'aria-label': 'En fazla kaç MB', onchange: e => { const v = parseFloat(e.target.value.replace(',', '.')); if (v >= .1 && v <= 500) send('conv-mb:' + v); else e.target.value = String(app.convert.mb).replace('.', ','); } });
+    const run = t => h('button', { class: 'btn', id: 'conv-' + t.id, disabled: c.busy, onclick: () => send('conv-run:' + t.id) }, t.name);
+    const shrink = c.targets.find(t => t.id === 'shrink'), others = c.targets.filter(t => t.id !== 'shrink'), merge = c.targets.some(t => t.id === 'merge');
+    return { el: [title('Dönüştür', 'Dosyalar yalnızca bu bilgisayarda dönüştürülür, internete gönderilmez. Asıl dosyana dokunulmaz.'),
+      zone, c.notice ? h('p', { class: 'note empty', role: 'status' }, c.notice) : null,
+      c.files.length ? h('div', { class: 'card conv' },
+        h('div', { class: 'head' }, h('h2', {}, one ? '1 dosya' : `${c.files.length} dosya`), h('button', { class: 'btn', id: 'conv-clear', disabled: c.busy, onclick: () => send('conv-clear') }, 'Listeyi boşalt')),
+        h('ol', { class: 'files' }, c.files.map((f, i) => h('li', {}, h('span', {}, f), h('div', { class: 'mini' },
+          merge && i ? h('button', { class: 'btn', id: 'up-' + i, disabled: c.busy, 'aria-label': `${f} yukarı`, onclick: () => send('conv-up:' + i) }, 'Yukarı') : null, h('button', { class: 'btn', id: 'rm-' + i, disabled: c.busy, 'aria-label': `${f} çıkar`, onclick: () => send('conv-remove:' + i) }, 'Çıkar'))))),
+        c.busy ? h('div', { class: 'working', role: 'status' }, h('p', {}, c.total > 1 ? `Dönüştürülüyor, ${Math.min(c.done + 1, c.total)} / ${c.total}` : 'Dönüştürülüyor…'), h('div', { class: 'progress' }, h('i', { style: `width:${Math.max(6, 100 * c.done / Math.max(1, c.total))}%` }))) : [
+          others.length ? [h('h3', {}, 'Şuna çevir'), h('div', { class: 'actions wrap' }, others.map(run))] : null,
+          merge ? h('p', { class: 'note order' }, 'Tek PDF, dosyaları yukarıdaki sırayla birleştirir.') : null,
+          shrink ? [h('h3', {}, 'Boyutunu küçült'), h('div', { class: 'actions wrap' }, h('label', { class: 'limit' }, 'En fazla', size, 'MB'), run(shrink))] : null].flat()) : null,
+      c.results.length ? h('h2', {}, 'Son dönüştürülenler') : null,
+      c.results.length ? h('div', { class: 'clips' }, c.results.map(convRow)) : null,
+      h('div', { class: 'card' }, h('div', { class: 'field last' }, h('span', {}, 'Kayıt klasörü', h('small', { class: 'path' }, c.folder || '')), h('div', { class: 'mini' }, h('button', { class: 'btn', id: 'conv-open-folder', onclick: () => send('conv-folder-open') }, 'Aç'), h('button', { class: 'btn', id: 'conv-folder', onclick: () => send('conv-folder') }, 'Değiştir'))),
+        h('ul', { class: 'hints' }, h('li', {}, 'E-imza dönüştürülen kopyaya geçmez. İmzalı asıl dosyayı sakla.'), h('li', {}, 'Oluşan UDF dosyasını göndermeden önce UYAP Editör’de aç ve kontrol et.'), h('li', {}, 'PDF’ten Word ya da UDF’ye çevirince yazılar gelir ama düzen kayabilir. Taranmış belgelerin yazısı alınamaz.')))].flat(), set() {} };
+  } },
   clip: { name: 'Pano', icon: 'M9 4H6v17h12V4h-3M9 2.5h6v4H9zM9 11h6M9 15h4', build() {
     const { clip, clipPaused, clipDays, tray } = app.settings;
     const list = h('div'), search = h('input', { id: 'clip-search', type: 'search', class: 'search', placeholder: 'Kopyaladıklarında ara', 'aria-label': 'Kopyaladıklarında ara', spellcheck: 'false', value: app.clipQuery, oninput: e => findClips(e.target.value) });
@@ -282,6 +303,17 @@ function clipTime(t) {
   const d = new Date(t), clock = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? clock : `${d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} ${clock}`;
 }
+function convRow(r) {
+  return h('div', { class: 'clip result' }, h('div', { class: 'body' }, h('strong', { class: r.error ? 'bad' : null }, r.error ? r.source : r.name), h('small', {}, r.error || [r.source, r.note].filter(Boolean).join('. '))),
+    r.error ? null : h('div', { class: 'side' }, h('div', { class: 'mini' }, h('button', { class: 'btn', id: 'o-' + r.id, onclick: () => send('conv-open:' + r.id) }, 'Aç'), h('button', { class: 'btn', id: 's-' + r.id, onclick: () => send('conv-show:' + r.id) }, 'Klasörde göster'))));
+}
+// Dosya pencerenin neresine bırakılırsa bırakılsın Dönüştür sayfasına eklenir.
+let dragging = 0;
+const hasFiles = e => e.dataTransfer?.types.includes('Files');
+addEventListener('dragenter', e => { if (hasFiles(e)) { dragging++; if (app.page !== 'convert') open('convert'); document.body.classList.add('dropping'); } });
+addEventListener('dragleave', e => { if (hasFiles(e) && --dragging <= 0) { dragging = 0; document.body.classList.remove('dropping'); } });
+addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = hasFiles(e) ? 'copy' : 'none'; });
+addEventListener('drop', e => { e.preventDefault(); dragging = 0; document.body.classList.remove('dropping'); if (e.dataTransfer.files.length) host?.postMessageWithAdditionalObjects('conv-drop', e.dataTransfer.files); });
 function clipRow(c) {
   return h('div', { class: 'clip' },
     h('button', { class: 'body', id: 'c-' + c.id, title: 'Kopyala', onclick: () => send('clip-copy:' + c.id) },
@@ -426,6 +458,7 @@ function shapeOf(x) {
   if (app.page === 'home') base.push(app.battery);
   if (app.page === 'settings') base.push(app.settings, app.battery.map(b => b.name), app.widgets, app.fps);
   if (app.page === 'clip') base.push(app.settings.clip, app.settings.clipPaused, app.settings.clipDays, app.settings.tray);
+  if (app.page === 'convert') base.push({ ...app.convert, mb: 0 }); // sınır değişince sayfa kurulmaz, yoksa o sırada basılan düğme boşa gider
   if (app.page === 'reports') base.push(app.reports, app.settings.report);
   if (app.page === 'sensors') base.push(flatten(x).map(q => q.id));
   return JSON.stringify(base);
@@ -459,6 +492,7 @@ function receive(m) {
   else if (m.type === 'clips') { app.clips = m.items; if (app.clipFound) findClips(app.clipQuery); if (app.page === 'clip') draw(); }
   else if (m.type === 'clipFound') { if (m.query === app.clipQuery) { app.clipFound = new Set(m.ids); if (app.page === 'clip') draw(); } }
   else if (m.type === 'clipCopied') clipCopied(m);
+  else if (m.type === 'convert') { app.convert = m; if (app.page === 'convert') draw(); }
   else if (m.type === 'extras') { app.extras = m; draw(); }
   else if (m.type === 'update') { app.update = m; banner(); if (app.page === 'settings') draw(); }
 }

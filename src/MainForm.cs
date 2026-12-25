@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Kanko.Clip;
+using Kanko.Documents;
 using Kanko.Sensors;
 using Kanko.Widgets;
 using Microsoft.Web.WebView2.Core;
@@ -26,6 +27,7 @@ sealed class MainForm : Form
     // Arayüz sonradan açılırsa son durumları kaçırmasın diye tür başına son ileti saklanır.
     readonly ConcurrentDictionary<string, string> _state = new();
     readonly ClipStore _clips;
+    readonly ConvertDesk _desk;
     // Office gibi programlar tek kopyada birkaç bildirim gönderir; son bildirimden biraz sonra bir kez okunur.
     readonly System.Windows.Forms.Timer _clipTimer = new() { Interval = 120 };
     int _clipTries;
@@ -46,6 +48,7 @@ sealed class MainForm : Form
         _extra = new(s => Post(s.Type, s), Settings.DataFolder);
         _updater = new(s => Post(s.Type, s), _extra.Stop);
         _clips = new(_smoke is null ? Path.Combine(Settings.DataFolder, "pano") : smoke + ".pano", OnClips);
+        _desk = new(_settings, PrintPdf, OnConvert);
         _clipTimer.Tick += (_, _) => { _clipTimer.Stop(); if (!_clips.Capture() && ++_clipTries < 8) _clipTimer.Start(); };
         _games = new(Path.Combine(Settings.DataFolder, "reports.json"), OnGame);
         Text = "Kanko PC Hardware";
@@ -83,11 +86,12 @@ sealed class MainForm : Form
     void Begin()
     {
         Post("app", new { type = "app", version = Application.ProductVersion.Split('+')[0] });
-        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandHideFullscreen = false; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.Clip = true; _settings.ClipPaused = false; _settings.Pages = [new("genel", "Genel", [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"])]; _settings.ClipPageAdded = false; _settings.MiniItems = [.. _settings.MiniItems, "clip"]; _ = SmokeAsync(_smoke); }
+        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandHideFullscreen = false; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.Clip = true; _settings.ClipPaused = false; _settings.Pages = [new("genel", "Genel", [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"])]; _settings.ClipPageAdded = false; _settings.ConvertFolder = Path.Combine(Path.GetDirectoryName(_smoke)!, "donusen"); _settings.MiniItems = [.. _settings.MiniItems, "clip", "convert"]; _ = SmokeAsync(_smoke); }
         ApplySettings();
         PostReports();
         _clips.Expire(_settings.ClipDays);
         OnClips();
+        OnConvert();
         new Thread(SensorLoop) { IsBackground = true, Name = "Sensors" }.Start();
         new Thread(BatteryLoop) { IsBackground = true, Name = "Batteries" }.Start();
         _ = Task.Run(() => { _devices = Inventory.Collect(); Post("inventory", new { type = "inventory", devices = _devices }); });
@@ -151,11 +155,11 @@ sealed class MainForm : Form
         core.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.Deny);
         core.NavigationStarting += (_, a) => a.Cancel = !a.Uri.StartsWith($"https://{Host}/");
         core.NewWindowRequested += (_, a) => a.Handled = true;
-        core.WebMessageReceived += (_, a) => OnMessage(a.TryGetWebMessageAsString());
+        core.WebMessageReceived += (_, a) => OnMessage(a.TryGetWebMessageAsString(), a.AdditionalObjects);
         core.Navigate($"https://{Host}/index.html");
     }
 
-    void OnMessage(string message)
+    void OnMessage(string message, IReadOnlyList<object>? objects = null)
     {
         var parts = message.Split(':', 3);
         switch (parts[0])
@@ -185,6 +189,20 @@ sealed class MainForm : Form
             case "clip-clear": _clips.Clear(); break;
             case "clip-days" when parts.Length == 2 && int.TryParse(parts[1], out var days) && days is >= 1 and <= 365: _settings.ClipDays = days; _clips.Expire(days); ApplySettings(); break;
             case "clip-find": { var q = message.Split(':', 2)[^1]; Post("clipFound", new { type = "clipFound", query = q, ids = _clips.Find(q) }); break; }
+            case "conv-drop": _desk.Add((objects ?? []).OfType<CoreWebView2File>().Select(f => f.Path).Where(p => p.Length > 0)); break;
+            case "conv-pick": PickFiles(this); break;
+            case "conv-clear": _desk.Clear(); break;
+            case "conv-remove" when parts.Length == 2 && int.TryParse(parts[1], out var at): _desk.Remove(at); break;
+            case "conv-up" when parts.Length == 2 && int.TryParse(parts[1], out var up): _desk.Up(up); break;
+            case "conv-run" when parts.Length == 2: _ = _desk.Run(parts[1]); break;
+            case "conv-open" when parts.Length == 2: _desk.Open(parts[1]); break;
+            case "conv-show" when parts.Length == 2: _desk.Show(parts[1]); break;
+            case "conv-folder-open": _desk.OpenFolder(); break;
+            case "conv-folder": PickFolder(); break;
+            case "conv-mb" when parts.Length == 2:
+                if (double.TryParse(parts[1].Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture, out var mb) && mb is >= 0.1 and <= 500) { _settings.ConvertMb = Math.Round(mb, 2); _settings.Save(); }
+                OnConvert();
+                break;
             case "extras-off": _extra.Disable(); break;
             case "install": _ = _updater.InstallAsync(); break;
             case "repo": Process.Start(new ProcessStartInfo(Updater.Repo) { UseShellExecute = true }); break;
@@ -262,7 +280,7 @@ sealed class MainForm : Form
         ListenClipboard(_settings.Clip && !_settings.ClipPaused);
         if (_settings.Mini && _mini is null)
         {
-            _mini = new MiniWindow(_settings, _clips, ShowMain, () => Set("mini", false));
+            _mini = new MiniWindow(_settings, _clips, _desk, () => PickFiles(null), ShowMain, () => Set("mini", false));
             _mini.Show();
         }
         else if (!_settings.Mini && _mini is not null)
@@ -272,7 +290,7 @@ sealed class MainForm : Form
         }
         if (_settings.Island && _island is null)
         {
-            _island = new Island(_settings, _clips, ShowMain, () => Set("island", false));
+            _island = new Island(_settings, _clips, _desk, () => PickFiles(null), ShowMain, () => Set("island", false));
             _island.Show();
         }
         else if (!_settings.Island && _island is not null)
@@ -307,6 +325,63 @@ sealed class MainForm : Form
         _island?.Redraw();
     }
 
+    void OnConvert()
+    {
+        Post("convert", _desk.State);
+        _mini?.Redraw();
+        _island?.Redraw();
+    }
+
+    /// <summary>Adadan ya da mini pencereden çağrılınca sahibi yoktur; pencere arkada kalmasın diye görünmez bir üst pencere kullanılır.</summary>
+    void PickFiles(Form? owner)
+    {
+        if (_desk.Busy) return;
+        using var dialog = new OpenFileDialog { Title = "Dönüştürülecek dosyaları seç", Filter = Converter.Filter, Multiselect = true };
+        using var top = owner is null ? new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1, 1), Opacity = 0, TopMost = true } : null;
+        top?.Show();
+        top?.Activate();
+        if (dialog.ShowDialog(owner ?? top) == DialogResult.OK) _desk.Add(dialog.FileNames);
+    }
+
+    void PickFolder()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "Dönüştürülen dosyalar nereye kaydedilsin?", UseDescriptionForTitle = true, InitialDirectory = _desk.Folder };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        _settings.ConvertFolder = dialog.SelectedPath;
+        _settings.Save();
+        OnConvert();
+    }
+
+    /// <summary>Belgeyi görünmeyen ayrı bir tarayıcı alanında PDF'e yazdırır. Sayfa bellekten verilir, internete çıkamaz.</summary>
+    async Task<byte[]> PrintPdf(string html)
+    {
+        const string address = "https://belge.kanko/";
+        var environment = await CoreWebView2Environment.CreateAsync(null, Settings.DataFolder);
+        var controller = await environment.CreateCoreWebView2ControllerAsync(Handle);
+        try
+        {
+            controller.IsVisible = false;
+            controller.Bounds = new Rectangle(0, 0, 1200, 900);
+            var core = controller.CoreWebView2;
+            var page = System.Text.Encoding.UTF8.GetBytes(html);
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (_, a) => a.Response = a.Request.Uri == address
+                ? environment.CreateWebResourceResponse(new MemoryStream(page), 200, "OK", "Content-Type: text/html; charset=utf-8")
+                : a.Request.Uri.StartsWith("data:") ? null : environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            core.NavigationStarting += (_, a) => a.Cancel = a.Uri != address;
+            core.NewWindowRequested += (_, a) => a.Handled = true;
+            var loaded = new TaskCompletionSource<bool>();
+            core.NavigationCompleted += (_, a) => loaded.TrySetResult(a.IsSuccess);
+            core.Navigate(address);
+            if (!await loaded.Task.WaitAsync(TimeSpan.FromMinutes(1))) throw new ConvertException("PDF hazırlanamadı.");
+            var answer = await core.CallDevToolsProtocolMethodAsync("Page.printToPDF", """{"preferCSSPageSize":true,"printBackground":true}""").WaitAsync(TimeSpan.FromMinutes(3));
+            using var json = JsonDocument.Parse(answer);
+            return json.RootElement.GetProperty("data").GetBytesFromBase64();
+        }
+        catch (TimeoutException) { throw new ConvertException("PDF hazırlanırken yanıt alınamadı."); }
+        finally { controller.Close(); }
+    }
+
     void SensorLoop()
     {
         using var hub = new SensorHub(() => _extra.Current);
@@ -326,7 +401,7 @@ sealed class MainForm : Form
                 var catalog = WidgetData.Catalog(sample, key, _batteries, i => _devices.Find(d => d.Kind == "disk" && d.Index == i)?.Name ?? $"Disk {i}", _settings.FanName);
                 PostCatalog(catalog);
                 var (mini, small) = (WidgetData.Cells(catalog, _settings.MiniItems), WidgetData.Cells(catalog, _settings.IslandSmall));
-                var pages = _settings.Pages.Select(p => new PageView(p.Id, p.Name, WidgetData.Cells(catalog, p.Items), p.Items.Contains(WidgetData.Clip))).ToList();
+                var pages = _settings.Pages.Select(p => new PageView(p.Id, p.Name, WidgetData.Cells(catalog, p.Items), p.Items.Contains(WidgetData.Clip), p.Items.Contains(WidgetData.Convert))).ToList();
                 var changed = _layoutChanged;
                 _layoutChanged = false;
                 var now = tick;
@@ -447,7 +522,80 @@ sealed class MainForm : Form
             using var small = new Bitmap(page, page.Width * 2 / 3, page.Height * 2 / 3); // günlüğe sığsın
             small.Save(Path.Combine(Path.GetDirectoryName(file)!, "pano-sayfasi.png"), System.Drawing.Imaging.ImageFormat.Jpeg);
         }
+        if (_island is not null) File.WriteAllText(file + ".donusum.txt", "DONUSUM: " + await ConvertTest(_island, Path.GetDirectoryName(file)!));
         Quit();
+    }
+
+    /// <summary>Otomatik test: gerçek fareyle adaya dosya sürükler, düğmeye basar, sonra bütün belge türlerini dener.</summary>
+    async Task<string> ConvertTest(Island island, string folder)
+    {
+        void Save(Overlay o, string name) { o.Redraw(); o.LastFrame?.Save(Path.Combine(folder, name)); }
+        var log = "";
+        island.ForceOpen = false;
+        _settings.AddPage("Dönüştür", WidgetData.Convert);
+        ApplySettings();
+        await Task.Delay(1500);
+        var source = Path.Combine(folder, "dilekçe örneği.udf");
+        File.WriteAllBytes(source, Udf.Write(Program.SampleDoc()));
+        var screen = Screen.PrimaryScreen!.Bounds;
+        using (var from = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(screen.Left + 20, screen.Bottom - 320, 200, 200), TopMost = true, FormBorderStyle = FormBorderStyle.None })
+        {
+            var dropped = DragDropEffects.None;
+            from.MouseDown += (_, _) => dropped = from.DoDragDrop(new DataObject(DataFormats.FileDrop, new[] { source }), DragDropEffects.Copy);
+            from.Show();
+            await Task.Delay(500);
+            await Task.Run(async () =>
+            {
+                async Task Go(int x, int y, int wait) { Cursor.Position = new Point(x, y); mouse_event(0x0001, 1, 0, 0, 0); await Task.Delay(wait); }
+                await Go(screen.Left + 120, screen.Bottom - 220, 300);
+                mouse_event(0x0002, 0, 0, 0, 0);
+                await Task.Delay(400);
+                for (var i = 1; i <= 10; i++) await Go(screen.Left + 120 + (screen.Width / 2 - 120) * i / 10, screen.Bottom - 220 - (screen.Height - 220) * i / 10, 30);
+                await Go(screen.Left + screen.Width / 2, screen.Top, 900);
+                await Go(screen.Left + screen.Width / 2, screen.Top + 60, 700);
+                BeginInvoke(() => Save(island, "ada-birak.png"));
+                await Task.Delay(300);
+                mouse_event(0x0004, 0, 0, 0, 0);
+                await Task.Delay(700);
+            });
+            log += $"suruklendi={dropped == DragDropEffects.Copy && _desk.Files.Count == 1}";
+        }
+        Save(island, "ada-secenek.png");
+        if (_mini is not null) Save(_mini, "mini-secenek.png");
+        async Task<bool> Finish() { for (var i = 0; i < 200 && _desk.Busy; i++) await Task.Delay(100); return !_desk.Busy; }
+        Cursor.Position = island.HitCenter("conv:pdf");
+        await Task.Delay(200);
+        mouse_event(0x0002, 0, 0, 0, 0); mouse_event(0x0004, 0, 0, 0, 0);
+        await Task.Delay(200);
+        log += $" tiklandi={await Finish() && _desk.Results.Count == 1}";
+        Save(island, "ada-hazir.png");
+        async Task<string?> Make(string target, params string[] files)
+        {
+            _desk.Clear();
+            _desk.Add(files);
+            await _desk.Run(target);
+            var r = _desk.Results[0].Result;
+            log += $"\n{Path.GetExtension(files[0])} -> {target}: {Path.GetFileName(r.Output) ?? "HATA " + r.Error} | {r.Note}";
+            return r.Output;
+        }
+        var pdf = _desk.Results.FirstOrDefault().Result?.Output ?? "yok";
+        var docx = await Make("docx", source) ?? "yok";
+        var fromWord = await Make("pdf", docx) ?? "yok";
+        var text = await Make("txt", fromWord);
+        await Make("udf", docx);
+        await Make("docx", pdf);
+        await Make("merge", pdf, source, docx);
+        if (await Make("jpg", pdf) is { } pages) File.Copy(Directory.GetFiles(pages).Order().First(), Path.Combine(folder, "belge.png"));
+        log += "\nMETIN: " + (text is null ? "" : File.ReadAllText(text).ReplaceLineEndings(" / ").Replace('\f', ' '));
+        _desk.Clear();
+        _desk.Add([pdf, docx]);
+        ShowMain();
+        await _web.CoreWebView2.ExecuteScriptAsync("open('convert')");
+        await Task.Delay(1200);
+        using var full = new MemoryStream();
+        await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, full);
+        File.WriteAllBytes(Path.Combine(folder, "donustur-sayfasi.png"), full.ToArray());
+        return log;
     }
 
     /// <summary>Otomatik test: gerçek fareyle adayı açar, tekerlekle sayfa değiştirir, pano satırına tıklar.</summary>

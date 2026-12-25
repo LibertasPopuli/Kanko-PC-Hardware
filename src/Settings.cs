@@ -3,7 +3,7 @@ using Microsoft.Win32;
 
 namespace Kanko;
 
-/// <summary>Adanın bir sayfası. Items: gösterge anahtarları ve araçlar (clip).</summary>
+/// <summary>Adanın bir sayfası. Items: gösterge anahtarları ve araçlar (clip, convert).</summary>
 sealed record IslandPage(string Id, string Name, List<string> Items);
 
 /// <summary>Kullanıcı ayarları. Pil göstergesi dışında her şey kapalı başlar.</summary>
@@ -28,6 +28,10 @@ sealed class Settings
     public bool Clip { get; set; }
     public bool ClipPaused { get; set; }
     public bool ClipPageAdded { get; set; }
+    public bool ConvertPageAdded { get; set; }
+    /// <summary>Boşsa Belgeler\Kanko Dönüştürülenler.</summary>
+    public string? ConvertFolder { get; set; }
+    public double ConvertMb { get; set; } = 5;
     public int ClipDays { get; set; } = 7;
     public bool IslandHide { get; set; }
     public bool IslandHideFullscreen { get; set; } = true;
@@ -48,6 +52,12 @@ sealed class Settings
     public Settings Upgrade()
     {
         if (Pages.Count == 0) Pages = [new("genel", "Genel", IslandBig)];
+        // Adaya bir kez hazır Dönüştür sayfası koyulur; kullanıcı silerse yeniden eklenmez.
+        if (!ConvertPageAdded)
+        {
+            ConvertPageAdded = true;
+            if (!Pages.Any(p => p.Items.Contains(Widgets.WidgetData.Convert))) AddPage("Dönüştür", Widgets.WidgetData.Convert);
+        }
         return this;
     }
 

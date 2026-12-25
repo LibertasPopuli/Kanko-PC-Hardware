@@ -3,6 +3,7 @@ using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using Kanko.Clip;
+using Kanko.Documents;
 
 namespace Kanko.Widgets;
 
@@ -84,6 +85,105 @@ abstract class Overlay : Form
             x += width + S(8);
         }
         Write(g, c.Label, f, Color.FromArgb(A(255), c.Kind == "link" ? Accent : Ink), x, r.Y + (r.Height - f.Height) / 2, end - x);
+    }
+
+    // ---- Dosya dönüştürme alanı ----
+    protected const float ConvertHeight = 96;
+    /// <summary>Dosya seçme penceresini açar.</summary>
+    protected Action? PickFiles;
+    ConvertDesk? _desk;
+    bool _dropping;
+
+    protected void AcceptFiles(ConvertDesk desk, Action pick) { _desk = desk; PickFiles = pick; AllowDrop = true; }
+    /// <summary>Üzerine dosya getirildi. Dönüştürme alanı yoksa false döner.</summary>
+    protected virtual bool FilesOver() => false;
+    protected override void OnDragEnter(DragEventArgs e)
+    {
+        base.OnDragEnter(e);
+        _dropping = _desk is not null && e.Data?.GetDataPresent(DataFormats.FileDrop) == true && FilesOver();
+        e.Effect = _dropping ? DragDropEffects.Copy : DragDropEffects.None;
+        Redraw();
+    }
+    protected override void OnDragOver(DragEventArgs e) { base.OnDragOver(e); e.Effect = _dropping ? DragDropEffects.Copy : DragDropEffects.None; }
+    protected override void OnDragLeave(EventArgs e) { base.OnDragLeave(e); _dropping = false; Redraw(); }
+    protected override void OnDragDrop(DragEventArgs e)
+    {
+        base.OnDragDrop(e);
+        if (_dropping && e.Data?.GetData(DataFormats.FileDrop) is string[] files) _desk!.Add(files);
+        _dropping = false;
+        Redraw();
+    }
+
+    /// <summary>Boşken bırakma alanı, dosya varken tür düğmeleri, bitince sonuç.</summary>
+    protected void DrawConvert(Graphics g, RectangleF r, Font f, Font small, float alpha)
+    {
+        if (_desk is not { } desk) return;
+        Color C(Color c) => Color.FromArgb((int)(c.A * Math.Clamp(alpha, 0, 1)), c);
+        float Button(string id, string label, float x, float y, Action act, bool main = false)
+        {
+            var b = new RectangleF(x, y, Measure(g, label, f) + S(22), S(27));
+            using var shape = Rounded(b, S(8));
+            using var fill = new SolidBrush(C(main ? Color.FromArgb(Hover == id ? 255 : 225, 24, 128, 106) : Color.FromArgb(Hover == id ? 52 : 28, 255, 255, 255)));
+            g.FillPath(fill, shape);
+            Write(g, label, f, C(Ink), x + S(11), y + (b.Height - f.Height) / 2);
+            Hits.Add((b, id, act));
+            return b.Right + S(6);
+        }
+        void Close(string id, Action act)
+        {
+            var b = new RectangleF(r.Right - S(24), r.Y, S(24), S(22));
+            Write(g, "✕", f, C(Hover == id ? Ink : Soft), b.X + S(7), b.Y + (b.Height - f.Height) / 2);
+            Hits.Add((b, id, act));
+        }
+        if (desk.Busy)
+        {
+            Write(g, desk.Total > 1 ? $"Dönüştürülüyor, {Math.Min(desk.Done + 1, desk.Total)} / {desk.Total}" : "Dönüştürülüyor…", f, C(Ink), r.X, r.Y + S(24), r.Width);
+            using Brush track = new SolidBrush(C(Color.FromArgb(40, 255, 255, 255))), bar = new SolidBrush(C(Accent));
+            var line = new RectangleF(r.X, r.Y + S(52), r.Width, S(5));
+            using (var p = Rounded(line, S(3))) g.FillPath(track, p);
+            line.Width *= Math.Max(.06f, desk.Done / (float)Math.Max(1, desk.Total));
+            using (var p = Rounded(line, S(3))) g.FillPath(bar, p);
+            return;
+        }
+        if (_dropping || desk.Files.Count == 0 && desk.Last is null)
+        {
+            var box = new RectangleF(r.X + .5f, r.Y + .5f, r.Width - 1, r.Height - 1);
+            using var shape = Rounded(box, S(10));
+            var hot = _dropping || Hover == "conv-pick";
+            using var fill = new SolidBrush(C(Color.FromArgb(hot ? 34 : 12, _dropping ? Accent : Color.White)));
+            using var pen = new Pen(C(hot ? Accent : Color.FromArgb(96, 110, 115)), S(1.2f)) { DashStyle = DashStyle.Dash };
+            g.FillPath(fill, shape);
+            g.DrawPath(pen, shape);
+            void Center(string text, Font font, Color c, float y) => Write(g, text, font, C(c), Math.Max(r.X + S(8), r.X + (r.Width - Measure(g, text, font)) / 2), y, r.Width - S(16));
+            Center(_dropping ? "Bırak, dönüştürelim" : "Dosyayı buraya bırak ya da tıkla", f, Ink, r.Y + S(26));
+            Center(desk.Notice ?? "PDF, Word, UDF, resim, metin", small, Soft, r.Y + S(50));
+            if (!_dropping) Hits.Add((r, "conv-pick", () => PickFiles?.Invoke()));
+            return;
+        }
+        if (desk.Last is { } last && desk.Results.Count > 0)
+        {
+            var (id, result) = desk.Results[0];
+            var many = last.Ok + last.Failed > 1;
+            var bad = desk.Results.Take(last.Ok + last.Failed).FirstOrDefault(x => x.Result.Error is not null).Result;
+            var text = !many ? result.Error ?? Path.GetFileName(result.Output)! : last.Failed == 0 ? $"{last.Ok} dosya hazır" : $"{last.Ok} dosya hazır, {last.Failed} dosya olmadı";
+            Write(g, text, f, C(last.Failed > 0 ? Warm : Accent), r.X, r.Y + S(3), r.Width - S(28));
+            Write(g, desk.Notice ?? (many ? bad is null ? null : $"{Path.GetFileName(bad.Source)}: {bad.Error}" : result.Note) ?? (last.Ok > 0 ? "Dönüştürülenler klasörüne kaydedildi." : ""), small, C(Soft), r.X, r.Y + S(27), r.Width);
+            Close("conv-clear", desk.Clear);
+            var x = r.X;
+            if (last.Ok == 1 && !many) x = Button("conv-open", "Aç", x, r.Y + S(60), () => desk.Open(id), true);
+            if (last.Ok > 0) x = Button("conv-folder", many ? "Klasörü aç" : "Klasörde göster", x, r.Y + S(60), () => { if (many) desk.OpenFolder(); else desk.Show(id); }, many);
+            Button("conv-new", "Yeni dosya", x, r.Y + S(60), () => { desk.Clear(); PickFiles?.Invoke(); });
+            return;
+        }
+        Write(g, desk.Files.Count == 1 ? Path.GetFileName(desk.Files[0]) : $"{desk.Files.Count} dosya", f, C(Ink), r.X, r.Y + S(3), r.Width - S(28));
+        Close("conv-clear", desk.Clear);
+        float at = r.X, top = r.Y + S(33);
+        foreach (var t in desk.Targets)
+        {
+            var label = t.Id == "shrink" ? $"{Converter.Limit(desk.Megabytes)} altına küçült" : t.Name;
+            if (at > r.X && at + Measure(g, label, f) + S(22) > r.Right) { at = r.X; top += S(32); }
+            at = Button("conv:" + t.Id, label, at, top, () => _ = desk.Run(t.Id));
+        }
     }
 
     protected override bool ShowWithoutActivation => true;

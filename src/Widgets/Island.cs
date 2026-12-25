@@ -1,11 +1,12 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Kanko.Clip;
+using Kanko.Documents;
 
 namespace Kanko.Widgets;
 
 /// <summary>Adanın açıkken gösterilen bir sayfası.</summary>
-record PageView(string Id, string Name, List<Cell> Cells, bool Clips);
+record PageView(string Id, string Name, List<Cell> Cells, bool Clips, bool Converts);
 
 /// <summary>
 /// Ekranın üst ortasında duran, fare üzerine gelince büyüyen gösterge.
@@ -23,7 +24,7 @@ sealed class Island : Overlay
     float _turn = 1;              // sayfa değişimi: 0 başladı, 1 bitti
     SizeF _turnFrom;
     bool _target, _covered;
-    long _hoverSince, _leftSince, _lastTick, _lastTurn;
+    long _holdUntil, _hoverSince, _leftSince, _lastTick, _lastTurn;
     int _wheel;
     Rectangle _bounds, _stay;     // _stay: kısa bir sayfaya geçince fare dışarıda kalıp ada kapanmasın
     /// <summary>Otomatik testte fare olmadan büyütmek için.</summary>
@@ -31,10 +32,11 @@ sealed class Island : Overlay
     public bool IsOpen => _open >= 1;
     public Point HitCenter(string id) { var a = Hits.Find(h => h.Id == id).Area; return PointToScreen(new Point((int)(a.X + a.Width / 2), (int)(a.Y + a.Height / 2))); }
 
-    public Island(Settings settings, ClipStore clips, Action openMain, Action close) : base(openMain, close, "Ada")
+    public Island(Settings settings, ClipStore clips, ConvertDesk desk, Action pick, Action openMain, Action close) : base(openMain, close, "Ada")
     {
         _settings = settings;
         _clips = clips;
+        AcceptFiles(desk, () => { pick(); Hold(4000); });
         Location = Target.Bounds.Location; // doğru monitörün ölçeği alınsın
         _timer.Tick += (_, _) => Step();
     }
@@ -50,6 +52,18 @@ sealed class Island : Overlay
         if (layoutChanged) _smallWidth = 0;
         _covered = _settings.IslandHideFullscreen && FullscreenOn(Target);
         Redraw();
+    }
+
+    /// <summary>Fare uzakta olsa da kısa süre açık tutar; dosya seçme penceresi kapanınca düğmeler görünsün.</summary>
+    void Hold(int ms) => _holdUntil = Environment.TickCount64 + ms;
+
+    protected override bool FilesOver()
+    {
+        if (_pages.Count == 0) return false;
+        if (_pages[Current].Converts) return true;
+        var page = _pages.FindIndex(p => p.Converts);
+        ShowPage(page);
+        return page >= 0;
     }
 
     public void ShowPage(int index)
@@ -93,7 +107,7 @@ sealed class Island : Overlay
         // Küçükken: üst kenara değen ya da göstergenin üzerinde kısa süre bekleyen fare açar.
         var zone = _bounds.Width == 0 ? new Rectangle(screen.Left + screen.Width / 2 - (int)S(110), screen.Top, (int)S(220), 2)
             : Rectangle.FromLTRB(_bounds.Left, screen.Top, _bounds.Right, _bounds.Bottom);
-        var over = !_covered && (zone.Contains(p) || _target && _stay.Contains(p)) || ForceOpen;
+        var over = !_covered && (zone.Contains(p) || _target && _stay.Contains(p) || now < _holdUntil) || ForceOpen;
         if (over) { _leftSince = 0; if (_hoverSince == 0) _hoverSince = now; } else { _hoverSince = 0; if (_leftSince == 0) _leftSince = now; }
         var edge = p.Y <= screen.Top + 1;
         if (!_target && over && (edge || ForceOpen || now - _hoverSince > 250)) { _target = true; ClickThrough = false; }
@@ -133,7 +147,12 @@ sealed class Island : Overlay
             width = Math.Max(width, S(_settings.Clip && _clips.Pinned.Any() ? 620 : 440));
             height += (rows > 0 ? S(8) : 0) + S(26) + ClipRowCount * S(29);
         }
-        else if (rows == 0) { width = S(300); height = TileHeight; }
+        if (page.Converts)
+        {
+            width = Math.Max(width, S(440));
+            height += S(ConvertHeight) + (height > 0 ? S(12) : S(4));
+        }
+        else if (rows == 0 && !page.Clips) { width = S(300); height = TileHeight; }
         return new(Math.Max(width, TabsWidth(g)), height + TabsHeight + 2 * S(12));
     }
 
@@ -145,7 +164,7 @@ sealed class Island : Overlay
         using Font bold = Bold(13), plain = Plain(12);
         float gap = S(14), inner = S(5), smallHeight = S(28);
         float need, t = Ease(_open), turn = Ease(_turn);
-        var page = _pages.Count > 0 ? _pages[Current] : new("", "", [], false);
+        var page = _pages.Count > 0 ? _pages[Current] : new("", "", [], false, false);
         SizeF big;
         using (var g = Canvas())
         {
@@ -223,7 +242,7 @@ sealed class Island : Overlay
     {
         using Font plain = Plain(12), text = Plain(13), value = Bold(16);
         var top = S(12) + TabsHeight;
-        if (page.Cells.Count == 0 && !page.Clips) { Write(g, "Bu sayfa boş. Ayarlar'dan bir şeyler ekle.", plain, Fade(Soft, alpha), Pad, top + S(12)); return; }
+        if (page.Cells.Count == 0 && page is { Clips: false, Converts: false }) { Write(g, "Bu sayfa boş. Ayarlar'dan bir şeyler ekle.", plain, Fade(Soft, alpha), Pad, top + S(12)); return; }
         var cols = Math.Clamp(page.Cells.Count, 1, Columns);
         // Pano ya da sekmeler sayfayı genişletince kutular alana yayılır.
         var tile = (width - 2 * Pad + S(20)) / cols;
@@ -238,6 +257,10 @@ sealed class Island : Overlay
                 Write(g, v.Value!, f, Fade(LevelColor(v.Level), alpha), vx, y + S(20), x + w - vx + S(4));
                 vx += Measure(g, v.Value!, f) + S(9);
             }
+        }
+        if (page.Converts)
+        {
+            DrawConvert(g, new RectangleF(Pad, PageSize(g, page).Height - S(14 + ConvertHeight), width - 2 * Pad, S(ConvertHeight)), text, plain, alpha);
         }
         if (!page.Clips) return;
         var rows = (page.Cells.Count + cols - 1) / cols;

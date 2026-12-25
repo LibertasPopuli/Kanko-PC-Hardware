@@ -50,6 +50,11 @@ jobs:
           $fare = Get-Content test/window.png.fare.txt -Raw -Encoding utf8
           $fare
           if ($fare -notmatch 'FARE:' -or $fare -match 'False') { throw 'Ada fareyle doğru çalışmıyor' }
+          $don = Get-Content test/window.png.donusum.txt -Raw -Encoding utf8
+          $don
+          if ($don -notmatch 'suruklendi=True tiklandi=True' -or $don -match 'HATA') { throw 'Dosya dönüştürme doğru çalışmıyor' }
+          foreach ($s in 'İkinci sayfa','ğüşıöç İĞÜŞÖÇ','Birleşik') { if (-not $don.Contains($s)) { throw "Dönüştürülen PDF'te yok: $s" } }
+          foreach ($f in 'ada-birak','ada-secenek','mini-secenek','ada-hazir','belge','donustur-sayfasi') { "IMG $f " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\test\$f.png")) }
           foreach ($f in 'mini','ada-kucuk','ada-buyuk','ada-pano','pano-sayfasi') { "IMG $f " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\test\$f.png")) }
           if ((Get-Item test/ada-kucuk.png).Length -lt 700) { throw 'Küçük ada boş çizildi' }
           if (Get-Process KankoPCHardware -ErrorAction SilentlyContinue) { throw 'Yardımcı süreç kapanmadı' }

@@ -31,13 +31,18 @@ else {
     islandHide: false, islandHideFullscreen: true, islandScreen: 'a', screens: [{ id: 'a', name: 'Monitör 1, 1920×1080, ana' }, { id: 'b', name: 'Monitör 2, 1920×1080' }] });
   const w = (group, note, ...list) => list.map(([key, name]) => ({ key, name, group, note }));
   const need = 'İşlemci ve anakart sensörleri açık olmalı';
-  receive({ type: 'widgets', items: [...w('tool', 'Pano geçmişi açık olmalı', ['clip', 'Pano']), ...w('fps', 'Yönetici izni ister', ['fps', 'FPS']), ...w('cpu', need, ['cpuTemp', 'İşlemci sıcaklığı'], ['cpuPower', 'İşlemci gücü']), ...w('cpu', null, ['cpuLoad', 'İşlemci kullanımı'], ['cpuClock', 'İşlemci saat hızı']),
+  receive({ type: 'widgets', items: [...w('tool', 'Pano geçmişi açık olmalı', ['clip', 'Pano']), ...w('tool', null, ['convert', 'Dosya dönüştürme']), ...w('fps', 'Yönetici izni ister', ['fps', 'FPS']), ...w('cpu', need, ['cpuTemp', 'İşlemci sıcaklığı'], ['cpuPower', 'İşlemci gücü']), ...w('cpu', null, ['cpuLoad', 'İşlemci kullanımı'], ['cpuClock', 'İşlemci saat hızı']),
     ...w('gpu', null, ['gpuTemp', 'Ekran kartı sıcaklığı'], ['gpuLoad', 'Ekran kartı kullanımı'], ['gpuPower', 'Ekran kartı gücü'], ['vram', 'Ekran belleği'], ['gpuFan', 'Ekran kartı fanı']), ...w('mem', null, ['mem', 'Bellek kullanımı'], ['memGb', 'Kullanılan bellek']),
     ...w('board', need, ['boardTemp', 'Anakart sıcaklığı']), ...w('net', null, ['netDown', 'İndirme hızı'], ['netUp', 'Yükleme hızı']), ...w('vol', null, ['vol:C:', 'C: doluluk'], ['free:C:', 'C: boş alan'], ['vol:D:', 'D: doluluk'], ['free:D:', 'D: boş alan']),
     ...w('disk', null, ['diskTemp:0', 'Örnek NVMe 1TB sıcaklığı']), ...w('fan', null, ['fan:0', 'Alt sol'], ['fan:1', 'Fan 2'], ['fan:6', 'Arka']), ...w('bat', null, ['bat:a', 'DeathAdder V3 Pro pili'], ['bat:b', 'Cloud III Wireless pili'])] });
   const ago = m => Date.now() - m * 6e4;
   receive({ type: 'clips', items: [{ id: '1', kind: 'text', time: ago(2), text: 'Sayın müvekkil,\nduruşma günü 14 Ocak saat 10.30 olarak belirlenmiştir. Belgelerinizi en geç bir hafta önce iletmenizi rica ederim.' }, { id: '2', kind: 'link', time: ago(9), text: 'https://github.com/LibertasPopuli/Kanko-PC-Hardware' },
     { id: '3', kind: 'image', time: ago(30), text: 'Resim 1×1', thumb: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' }, { id: '4', kind: 'text', time: ago(2000), text: 'Saygılarımla,\nAv. Örnek Örnekoğlu', pinned: true }, { id: '5', kind: 'text', time: ago(1600), text: 'uzun'.repeat(120) }] });
+  const t = (...list) => list.map(([id, name]) => ({ id, name }));
+  receive({ type: 'convert', mb: 5, folder: 'C:\\Users\\Örnek\\Documents\\Kanko Dönüştürülenler', busy: location.search.includes('mesgul'), done: 1, total: 3, notice: null,
+    files: location.search.includes('bos') ? [] : ['Dava dilekçesi.pdf', 'Ek 1 sözleşme.pdf', 'Ek 2 çok uzun isimli bir banka dekontu taraması 14 Ocak 2026 tarihli.pdf'],
+    targets: t(['docx', 'Word'], ['udf', 'UDF'], ['txt', 'Metin'], ['jpg', 'JPG'], ['png', 'PNG'], ['merge', 'Tek PDF yap'], ['shrink', 'Küçült']),
+    results: [{ id: '1', source: 'Vekaletname.docx', name: 'Vekaletname.udf', note: "Göndermeden önce UYAP Editör'de kontrol et." }, { id: '2', source: 'tarama.pdf', error: 'Bu PDF taranmış görünüyor, içinde seçilebilir yazı yok.' }] });
   receive({ type: 'fps', state: 'on' });
   receive({ type: 'battery', devices: [{ name: 'Galaxy Buds3 Pro', kind: 'headset', percent: 70, charging: false, online: true }, { name: 'DualSense', kind: 'gamepad', percent: 60, charging: true, online: true, approximate: true }, { name: 'Salon hoparlörü', kind: 'speaker', percent: null, charging: false, online: true }, { name: 'Razer DeathAdder V3 Pro', kind: 'mouse', percent: 64, charging: false, online: true }, { name: 'HyperX Cloud III Wireless', kind: 'headset', percent: 18, charging: false, online: true }] });
   receive({ type: 'reports', active: null, items: [
