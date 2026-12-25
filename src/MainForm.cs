@@ -109,6 +109,8 @@ sealed class MainForm : Form
         await Task.Delay(12000);
         using (var f = File.Create(file))
             await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f);
+        // Boş bir pencere de "açıldı" sayılmasın: sayfadaki yazılar test tarafından denetlenir.
+        File.WriteAllText(file + ".txt", JsonSerializer.Deserialize<string>(await _web.CoreWebView2.ExecuteScriptAsync("document.body.innerText")));
         Close();
     }
 
