@@ -10,8 +10,8 @@ namespace Kanko.Widgets;
 /// <summary>Kenarları yumuşak, saydam, hep üstte duran ve odağı hiç almayan pencere.</summary>
 abstract class Overlay : Form
 {
-    protected static readonly Color Ink = Color.FromArgb(240, 244, 242), Soft = Color.FromArgb(165, 176, 173), Accent = Color.FromArgb(62, 201, 164);
-    static readonly Color Warm = Color.FromArgb(232, 150, 74), Hot = Color.FromArgb(240, 110, 92);
+    protected static readonly Color Ink = Color.FromArgb(241, 234, 223), Soft = Color.FromArgb(176, 165, 148), Accent = Color.FromArgb(207, 174, 116);
+    static readonly Color Warm = Color.FromArgb(227, 154, 82), Hot = Color.FromArgb(238, 122, 98), OnAccent = Color.FromArgb(26, 21, 13);
     /// <summary>Son çizilen görüntü; otomatik testte kaydedilir.</summary>
     public Bitmap? LastFrame { get; private set; }
     public bool KeepFrames;
@@ -123,16 +123,21 @@ abstract class Overlay : Form
         {
             var b = new RectangleF(x, y, Measure(g, label, f) + S(22), S(27));
             using var shape = Rounded(b, S(8));
-            using var fill = new SolidBrush(C(main ? Color.FromArgb(Hover == id ? 255 : 225, 24, 128, 106) : Color.FromArgb(Hover == id ? 52 : 28, 255, 255, 255)));
+            using var fill = new SolidBrush(C(main ? Color.FromArgb(Hover == id ? 255 : 225, 207, 174, 116) : Color.FromArgb(Hover == id ? 52 : 28, 255, 255, 255)));
             g.FillPath(fill, shape);
-            Write(g, label, f, C(Ink), x + S(11), y + (b.Height - f.Height) / 2);
+            Write(g, label, f, C(main ? OnAccent : Ink), x + S(11), y + (b.Height - f.Height) / 2);
             Hits.Add((b, id, act));
             return b.Right + S(6);
         }
         void Close(string id, Action act)
         {
             var b = new RectangleF(r.Right - S(24), r.Y, S(24), S(22));
-            Write(g, "✕", f, C(Hover == id ? Ink : Soft), b.X + S(7), b.Y + (b.Height - f.Height) / 2);
+            using (var pen = new Pen(C(Hover == id ? Ink : Soft), S(1.4f)))
+            {
+                float cx = b.X + b.Width / 2, cy = b.Y + b.Height / 2, d = S(4.5f);
+                g.DrawLine(pen, cx - d, cy - d, cx + d, cy + d);
+                g.DrawLine(pen, cx - d, cy + d, cx + d, cy - d);
+            }
             Hits.Add((b, id, act));
         }
         if (desk.Busy)
@@ -151,7 +156,7 @@ abstract class Overlay : Form
             using var shape = Rounded(box, S(10));
             var hot = _dropping || Hover == "conv-pick";
             using var fill = new SolidBrush(C(Color.FromArgb(hot ? 34 : 12, _dropping ? Accent : Color.White)));
-            using var pen = new Pen(C(hot ? Accent : Color.FromArgb(96, 110, 115)), S(1.2f)) { DashStyle = DashStyle.Dash };
+            using var pen = new Pen(C(hot ? Accent : Color.FromArgb(104, 93, 80)), S(1.2f)) { DashStyle = DashStyle.Dash };
             g.FillPath(fill, shape);
             g.DrawPath(pen, shape);
             void Center(string text, Font font, Color c, float y) => Write(g, text, font, C(c), Math.Max(r.X + S(8), r.X + (r.Width - Measure(g, text, font)) / 2), y, r.Width - S(16));
@@ -197,8 +202,19 @@ abstract class Overlay : Form
     protected float Scale96 => DeviceDpi / 96f;
     protected float S(float v) => v * Scale96;
     protected static Color LevelColor(int level) => level switch { 2 => Hot, 1 => Warm, _ => Ink };
-    protected Font Bold(float px) => new("Segoe UI Semibold", S(px), GraphicsUnit.Pixel);
-    protected Font Plain(float px) => new("Segoe UI", S(px), GraphicsUnit.Pixel);
+    // Uygulamanın yazı tipi; yüklenemezse Windows'unki.
+    static readonly System.Drawing.Text.PrivateFontCollection Fonts = new();
+    static readonly FontFamily BoldFamily = LoadFont("Figtree-SemiBold.ttf", "Segoe UI Semibold"), PlainFamily = LoadFont("Figtree-Regular.ttf", "Segoe UI");
+    static FontFamily LoadFont(string file, string fallback) => Log.Try("Yazı tipi", new FontFamily(fallback), () =>
+    {
+        var before = Fonts.Families.Select(f => f.Name).ToHashSet();
+        Fonts.AddFontFile(Path.Combine(AppContext.BaseDirectory, "wwwroot", "fonts", file));
+        return Fonts.Families.First(f => !before.Contains(f.Name));
+    });
+    protected Font Bold(float px) => new(BoldFamily, S(px), GraphicsUnit.Pixel);
+    protected Font Plain(float px) => new(PlainFamily, S(px), GraphicsUnit.Pixel);
+    /// <summary>Kopyalanan yazıda ve dosya adında her harf olabilir; yazı tipinde olmayanlar Windows'unkiyle çizilir.</summary>
+    static bool Covered(string text) => text.All(c => c is < '\u0250' or >= '\u2010' and < '\u2040' or '€' or '↑' or '↓' or '−');
 
     public abstract void Redraw();
 
@@ -220,7 +236,8 @@ abstract class Overlay : Form
     protected static void Write(Graphics g, string text, Font f, Color c, float x, float y, float width = 10000)
     {
         using var b = new SolidBrush(c);
-        g.DrawString(text, f, b, new RectangleF(x, y, width, f.Height * 1.4f), Format);
+        using var other = Covered(text) ? null : new Font("Segoe UI", f.Size, f.Unit);
+        g.DrawString(text, other ?? f, b, new RectangleF(x, y, width, f.Height * 1.4f), Format);
     }
 
     protected static GraphicsPath Rounded(RectangleF r, float radius)

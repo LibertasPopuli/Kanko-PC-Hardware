@@ -24,30 +24,6 @@ function bytes(v) {
 }
 const rate = v => bytes(v) + '/sn';
 
-/** 270 derecelik göstergeyi çizer. limits: [ılık, sıcak] eşikleri ve durum yazıları. */
-function gauge(title, unit, max, limits, words) {
-  const N = 41, lines = [];
-  for (let i = 0; i < N; i++) {
-    const a = (135 + i * 270 / (N - 1)) * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
-    lines.push(s('line', { x1: 110 + c * 80, y1: 110 + n * 80, x2: 110 + c * 98, y2: 110 + n * 98 }));
-  }
-  const val = s('text', { class: 'val', x: 110, y: 119 }), who = h('div', { class: 'who' }), state = h('div', { class: 'state' });
-  const el = h('div', { class: 'card gauge' }, h('div', { class: 'title' }, title), who,
-    s('svg', { viewBox: '0 0 220 200', role: 'img', 'aria-label': title }, lines, val, s('text', { class: 'unit', x: 110, y: 144 }, unit)), state);
-  return {
-    el,
-    set(v, name, detail, top = max) {
-      const ok = v !== undefined && v !== null, on = ok ? Math.round(Math.min(1, v / top) * N) : 0;
-      lines.forEach((l, i) => l.classList.toggle('on', i < on));
-      const level = !ok || !limits ? 0 : v >= limits[1] ? 2 : v >= limits[0] ? 1 : 0;
-      el.classList.toggle('warm', level === 1);
-      el.classList.toggle('hot', level === 2);
-      text(val, fmt(v)); text(who, name || ''); who.title = name || '';
-      text(state, !ok ? 'Okunamıyor' : detail ?? words?.[level] ?? '');
-    }
-  };
-}
-
 /** Zaman grafiği. series: [{name, color, get(örnek)}]; en çok iki seri, tek eksen. */
 function chart(title, series, opt) {
   const W = 600, H = 150, L = 4, T = 8, B = 20;

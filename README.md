@@ -30,11 +30,11 @@ Uygulama yalnızca okur, donanım ayarı değiştirmez.
 
 - Derleme: `dotnet build src` (.NET 10 SDK)
 - Arayüzü örnek veriyle denemek: `src/wwwroot` klasörünü yerel bir web sunucusunda aç
-- Yeni sürüm: `src/KankoPCHardware.csproj` içindeki `<Version>` değerini artırıp `main` dalına gönder; GitHub Actions gerisini yapar
+- Yeni sürüm: `src/KankoPCHardware.csproj` içindeki `<Version>` değerini artırıp `main` dalına gönder; GitHub Actions gerisini yapar. Kayda değer yenilikleri ve kılavuzdaki değişiklikleri `src/wwwroot/guide.js` dosyasına yaz; "Bu sürümde yeni" ekranı oradan çıkar
 
 ## Kullanılan açık kaynak projeler
 
-[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL-2.0), [HidSharp](https://www.zer7.com/software/hidsharp) (Apache-2.0), [Velopack](https://github.com/velopack/velopack) (MIT), [PDFsharp](https://github.com/empira/PDFsharp) 6.2 (MIT), [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0), [PDFium](https://pdfium.googlesource.com/pdfium/) ([bblanchon derlemesi](https://github.com/bblanchon/pdfium-binaries), BSD-3-Clause ve Apache-2.0), [Magick.NET](https://github.com/dlemstra/Magick.NET) (Apache-2.0), Microsoft WebView2
+[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL-2.0), [HidSharp](https://www.zer7.com/software/hidsharp) (Apache-2.0), [Velopack](https://github.com/velopack/velopack) (MIT), [PDFsharp](https://github.com/empira/PDFsharp) 6.2 (MIT), [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0), [PDFium](https://pdfium.googlesource.com/pdfium/) ([bblanchon derlemesi](https://github.com/bblanchon/pdfium-binaries), BSD-3-Clause ve Apache-2.0), [Magick.NET](https://github.com/dlemstra/Magick.NET) (Apache-2.0), Microsoft WebView2, [Figtree](https://github.com/erikdkennedy/figtree) ve [Newsreader](https://github.com/productiontype/Newsreader) yazı tipleri (OFL-1.1)
 
 UDF biçimi için başvurulan: [uyap-udf](https://github.com/feelere/uyap-udf) (MIT)
 

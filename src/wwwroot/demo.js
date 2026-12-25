@@ -1,5 +1,6 @@
 'use strict';
 // Uygulama dışında, tarayıcıda arayüzü denemek için uydurma veriler.
+{ const seen = new URLSearchParams(location.search).get('seen'); receive({ type: 'app', version: '1.7.0', first: seen === 'ilk', seen: seen === 'ilk' ? null : seen || '1.7.0' }); }
 document.getElementById('foot').textContent = 'Örnek veri';
 const demoExtras = !location.search.includes('kapali');
 const G = 2 ** 30, wave = (t, p, a, b) => a + (b - a) * (.5 + .35 * Math.sin(t / p) + .15 * Math.sin(t / p * 3.7));

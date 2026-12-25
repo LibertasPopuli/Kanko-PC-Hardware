@@ -14,6 +14,10 @@ sealed class Settings
     public bool Report { get; set; }
     public bool Battery { get; set; } = true;
     public bool TrayHintShown { get; set; }
+    /// <summary>İlk kurulum karşılaması henüz geçilmedi.</summary>
+    public bool FirstRun { get; set; }
+    /// <summary>Yenilikleri en son görülen sürüm. 1.6 ve öncesi bunu yazmazdı, Load ayar dosyasından çıkarır.</summary>
+    public string? SeenVersion { get; set; }
     public int? MiniX { get; set; }
     public int? MiniY { get; set; }
     public List<string> Games { get; set; } = [];
@@ -47,7 +51,14 @@ sealed class Settings
     public static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KankoPCHardware.Data");
 
     public static Settings Load() => Log.Try("Ayarlar", new Settings(), () =>
-        System.IO.File.Exists(File) ? JsonSerializer.Deserialize<Settings>(System.IO.File.ReadAllText(File), Program.Json) ?? new() : new()).Upgrade();
+        System.IO.File.Exists(File) ? Parse(System.IO.File.ReadAllText(File)) : new() { FirstRun = true }).Upgrade();
+
+    public static Settings Parse(string json)
+    {
+        var s = JsonSerializer.Deserialize<Settings>(json, Program.Json) ?? new();
+        s.SeenVersion ??= json.Contains("\"convertPageAdded\"") ? "1.6.0" : json.Contains("\"clipPageAdded\"") ? "1.5.0" : "1.4.0";
+        return s;
+    }
 
     public Settings Upgrade()
     {

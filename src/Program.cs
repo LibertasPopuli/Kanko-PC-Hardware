@@ -126,6 +126,8 @@ static class Program
         }
         finally { Log.Try("Sınama klasörü", 0, () => { Directory.Delete(folder, true); return 0; }); }
 
+        Check(Settings.Parse("{}").SeenVersion == "1.4.0" && Settings.Parse("{\"clipPageAdded\":false}").SeenVersion == "1.5.0" && Settings.Parse("{\"clipPageAdded\":true,\"convertPageAdded\":true}").SeenVersion == "1.6.0"
+            && Settings.Parse(System.Text.Json.JsonSerializer.Serialize(new Settings { SeenVersion = "1.7.0" }, Json)) is { SeenVersion: "1.7.0", FirstRun: false }, "önceki sürümün anlaşılması");
         var s = new Settings { IslandBig = ["mem", "fps"], Island = true, Pages = [] }.Upgrade();
         Check(s.Pages is [{ Name: "Genel", Items: ["mem", "fps"] }, { Name: "Dönüştür", Items: ["convert"] }] && s.WantsFps, "eski ada ayarı ilk sayfaya taşınmalı");
         s.RemovePage(s.Pages[1].Id);

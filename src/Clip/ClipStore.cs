@@ -246,7 +246,7 @@ sealed class ClipStore : IDisposable
         using var small = new Bitmap(Math.Max(1, (int)(image.Width * scale)), Math.Max(1, (int)(image.Height * scale)), PixelFormat.Format24bppRgb);
         using (var g = Graphics.FromImage(small))
         {
-            g.Clear(Color.FromArgb(28, 35, 39));
+            g.Clear(Color.FromArgb(32, 28, 24));
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(image, 0, 0, small.Width, small.Height);
         }

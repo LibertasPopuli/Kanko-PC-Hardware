@@ -62,8 +62,8 @@ sealed class MiniWindow : Overlay
         Render(_at, size, g =>
         {
             using var shape = Rounded(new RectangleF(.5f, .5f, size.Width - 1, size.Height - 1), S(11));
-            using var fill = new SolidBrush(Color.FromArgb(238, 18, 23, 26));
-            using var pen = new Pen(Color.FromArgb(64, 76, 81));
+            using var fill = new SolidBrush(Color.FromArgb(242, 24, 21, 18));
+            using var pen = new Pen(Color.FromArgb(70, 62, 53));
             g.FillPath(fill, shape);
             g.DrawPath(pen, shape);
             if (_cells.Count == 0 && extra == 0 && !Converts) Write(g, "Değer seçilmedi", plain, Soft, pad, S(12));
@@ -82,7 +82,7 @@ sealed class MiniWindow : Overlay
             if (Converts) DrawConvert(g, new RectangleF(pad, size.Height - S(ConvertHeight) - S(12), size.Width - 2 * pad, S(ConvertHeight)), plain, tiny, 1);
             if (extra == 0) return;
             var top = S(8) + values * row;
-            if (values > 0) { using var line = new Pen(Color.FromArgb(50, 60, 64)); g.DrawLine(line, pad, top + S(4), size.Width - pad, top + S(4)); top += S(9); }
+            if (values > 0) { using var line = new Pen(Color.FromArgb(56, 49, 42)); g.DrawLine(line, pad, top + S(4), size.Width - pad, top + S(4)); top += S(9); }
             if (note is not null) Write(g, note, plain, Soft, pad, top + (row - plain.Height) / 2);
             for (var i = 0; i < clips.Count; i++) DrawClip(g, _clips, clips[i], new RectangleF(S(6), top + i * row, size.Width - S(12), row), plain, 1);
         });

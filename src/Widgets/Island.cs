@@ -184,8 +184,8 @@ sealed class Island : Overlay
         {
             if (hidden) return; // tamamen saydam
             using var shape = Rounded(new RectangleF(.5f, .5f, size.Width - 1, size.Height - 1), S(14) + S(8) * t);
-            using var fill = new SolidBrush(Color.FromArgb(246, 8, 10, 11));
-            using var pen = new Pen(Color.FromArgb(52, 62, 66));
+            using var fill = new SolidBrush(Color.FromArgb(248, 12, 11, 10));
+            using var pen = new Pen(Color.FromArgb(56, 49, 42));
             g.FillPath(fill, shape);
             g.DrawPath(pen, shape);
             var smallAlpha = Tiny ? 0 : 1 - t * 2.5f;

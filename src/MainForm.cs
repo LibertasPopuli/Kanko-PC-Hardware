@@ -14,7 +14,7 @@ namespace Kanko;
 sealed class MainForm : Form
 {
     const string Host = "kanko.app";
-    readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 17, 19) };
+    readonly WebView2 _web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(22, 19, 16) };
     readonly CancellationTokenSource _stop = new();
     readonly Settings _settings = Settings.Load();
     readonly Updater _updater;
@@ -53,7 +53,7 @@ sealed class MainForm : Form
         _games = new(Path.Combine(Settings.DataFolder, "reports.json"), OnGame);
         Text = "Kanko PC Hardware";
         Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "app.ico"));
-        BackColor = Color.FromArgb(14, 17, 19);
+        BackColor = Color.FromArgb(22, 19, 16);
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(900, 620);
         ClientSize = new Size(1320, 860);
@@ -85,8 +85,8 @@ sealed class MainForm : Form
 
     void Begin()
     {
-        Post("app", new { type = "app", version = Application.ProductVersion.Split('+')[0] });
-        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandHideFullscreen = false; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.Clip = true; _settings.ClipPaused = false; _settings.Pages = [new("genel", "Genel", [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"])]; _settings.ClipPageAdded = false; _settings.ConvertFolder = Path.Combine(Path.GetDirectoryName(_smoke)!, "donusen"); _settings.MiniItems = [.. _settings.MiniItems, "clip", "convert"]; _ = SmokeAsync(_smoke); }
+        if (_smoke is not null) { _settings.FirstRun = false; _settings.SeenVersion = Version; _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandHideFullscreen = false; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.Clip = true; _settings.ClipPaused = false; _settings.Pages = [new("genel", "Genel", [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"])]; _settings.ClipPageAdded = false; _settings.ConvertFolder = Path.Combine(Path.GetDirectoryName(_smoke)!, "donusen"); _settings.MiniItems = [.. _settings.MiniItems, "clip", "convert"]; _ = SmokeAsync(_smoke); }
+        PostApp();
         ApplySettings();
         PostReports();
         _clips.Expire(_settings.ClipDays);
@@ -98,6 +98,9 @@ sealed class MainForm : Form
         _ = UpdateLoop();
         ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Ui(ShowMain), null, -1, false);
     }
+
+    static string Version => Application.ProductVersion.Split('+')[0];
+    void PostApp() => Post("app", new { type = "app", version = Version, first = _settings.FirstRun, seen = _settings.SeenVersion });
 
     void ShowMain()
     {
@@ -134,6 +137,8 @@ sealed class MainForm : Form
         base.OnHandleCreated(e);
         var on = 1;
         DwmSetWindowAttribute(Handle, 20, ref on, 4); // koyu başlık çubuğu
+        var side = 0x0D0F11; // menüyle aynı renk (BGR); Windows 10 yok sayar
+        DwmSetWindowAttribute(Handle, 35, ref side, 4);
     }
 
     protected override async void OnLoad(EventArgs e)
@@ -173,6 +178,7 @@ sealed class MainForm : Form
                 if (_smoke is not null) _extra.Enable();
                 _extra.Apply(_settings.WantsFps);
                 break;
+            case "seen": (_settings.FirstRun, _settings.SeenVersion) = (false, Version); _settings.Save(); PostApp(); break;
             case "check": _ = _updater.CheckAsync(); break;
             case "extras-on": _extra.Enable(); break;
             case "fps-retry": _extra.Apply(_settings.WantsFps, true); break;
@@ -502,11 +508,32 @@ sealed class MainForm : Form
         async Task<string> Text() => JsonSerializer.Deserialize<string>(await _web.CoreWebView2.ExecuteScriptAsync("document.body.innerText"))!;
         using (var f = File.Create(file))
             await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f);
-        var text = await Text();
-        await _web.CoreWebView2.ExecuteScriptAsync("open('settings')");
-        await Task.Delay(1500);
+        async Task Shot(string name)
+        {
+            using var full = new MemoryStream();
+            await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, full);
+            using var page = Image.FromStream(full);
+            using var small = new Bitmap(page, page.Width * 2 / 3, page.Height * 2 / 3); // günlüğe sığsın
+            small.Save(Path.Combine(Path.GetDirectoryName(file)!, name), System.Drawing.Imaging.ImageFormat.Jpeg);
+        }
+        async Task<string> Visit(string script, string? shot = null)
+        {
+            await _web.CoreWebView2.ExecuteScriptAsync(script);
+            await Task.Delay(1300);
+            if (shot is not null) await Shot(shot);
+            return "\n---- " + script + "\n" + await Text();
+        }
+        // Karşılama ekranları: düğmeler doğru sayfaya götürmeli, sürüm görüldü diye kaydedilmeli.
+        _settings.SeenVersion = "1.6.0";
+        var welcome = await Visit("app.seen = '1.6.0'; welcome()", "yenilik.png");
+        welcome += await Visit("document.getElementById('w-first').click()");
+        welcome += $"\nGORULDU={_settings.SeenVersion == Version}";
+        welcome += await Visit("app.first = true; welcome()") + await Visit("document.getElementById('w-first').click()", "kilavuz.png");
+        File.WriteAllText(file + ".karsilama.txt", welcome);
+        var text = await Visit("open('home')", "ana.png") + await Visit("open('hw')", "donanim.png") + await Visit("open('cpu')") + await Visit("open('sensors')");
+        foreach (var tab in new[] { "general", "devices", "tools", "windows" }) text += await Visit($"goSettings('{tab}')", tab == "windows" ? "ayarlar.png" : null);
         File.WriteAllText(file + ".pano.txt", "PANO: " + clipLog);
-        File.WriteAllText(file + ".txt", text + "\n----\n" + await Text());
+        File.WriteAllText(file + ".txt", text);
         void Save(Overlay? o, string name) => o?.LastFrame?.Save(Path.Combine(Path.GetDirectoryName(file)!, name));
         foreach (var o in new Overlay?[] { _mini, _island }) if (o is not null) { o.KeepFrames = true; o.Redraw(); }
         Save(_mini, "mini.png");
@@ -515,13 +542,7 @@ sealed class MainForm : Form
         if (_island is not null) File.WriteAllText(file + ".fare.txt", "FARE: " + await MouseTest(_island));
         await _web.CoreWebView2.ExecuteScriptAsync("open('clip')");
         await Task.Delay(1500);
-        using (var full = new MemoryStream())
-        {
-            await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, full);
-            using var page = Image.FromStream(full);
-            using var small = new Bitmap(page, page.Width * 2 / 3, page.Height * 2 / 3); // günlüğe sığsın
-            small.Save(Path.Combine(Path.GetDirectoryName(file)!, "pano-sayfasi.png"), System.Drawing.Imaging.ImageFormat.Jpeg);
-        }
+        await Shot("pano-sayfasi.png");
         if (_island is not null) File.WriteAllText(file + ".donusum.txt", "DONUSUM: " + await ConvertTest(_island, Path.GetDirectoryName(file)!));
         Quit();
     }
