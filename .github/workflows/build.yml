@@ -47,6 +47,9 @@ jobs:
           $pano
           foreach ($s in 'text:Sayın müvekkil, duruşma günü 14 Ocak saat 10.30:True','link:github.com/LibertasPopuli/Kanko-PC-Hardware:False','image:Resim 320×200:False','PANO GERI: Sayın müvekkil, / duruşma') { if (-not $pano.Contains($s)) { throw "Pano kaydı yok: $s" } }
           if ($pano -match 'GIZLI') { throw 'Gizli işaretli kopya kaydedildi' }
+          $fare = Get-Content test/window.png.fare.txt -Raw -Encoding utf8
+          $fare
+          if ($fare -notmatch 'FARE:' -or $fare -match 'False') { throw 'Ada fareyle doğru çalışmıyor' }
           foreach ($f in 'mini','ada-kucuk','ada-buyuk','ada-pano','pano-sayfasi') { "IMG $f " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\test\$f.png")) }
           if ((Get-Item test/ada-kucuk.png).Length -lt 700) { throw 'Küçük ada boş çizildi' }
           if (Get-Process KankoPCHardware -ErrorAction SilentlyContinue) { throw 'Yardımcı süreç kapanmadı' }

@@ -17,7 +17,8 @@ Uygulama imzalı olmadığı için Windows "bilinmeyen yayıncı" uyarısı gös
 - Tüm sensörlerin en düşük, en yüksek ve ortalama değerleri
 - Takılı donanımın listesi
 - Bağlı kablosuz cihazlar ve pilleri: Bluetooth cihazlar, Logitech, Razer, SteelSeries, Corsair, HyperX ve JBL Quantum'un USB alıcılı birçok modeli, Xbox ve PlayStation kolları
-- İsteğe bağlı: tepside çalışma, Windows ile açılma, oyun raporları, içeriği seçilebilen mini pencere ve ekranın üstünde fareyle büyüyen ada
+- İsteğe bağlı: tepside çalışma, Windows ile açılma, oyun raporları, içeriği seçilebilen mini pencere ve ekranın üstünde fareyle büyüyen, sayfalı ada
+- Pano geçmişi (isteğe bağlı): kopyalanan yazı, link ve resimler; arama ve sabitleme. Kayıtlar Windows hesabına bağlı şifreyle yalnızca bilgisayarda tutulur
 - FPS (isteğe bağlı, yönetici izni ister): Windows olay kayıtlarından ölçülür, oyuna müdahale edilmez
 
 Uygulama yalnızca okur, donanım ayarı değiştirmez.

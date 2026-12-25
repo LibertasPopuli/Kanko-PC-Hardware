@@ -437,11 +437,47 @@ sealed class MainForm : Form
         Save(_mini, "mini.png");
         Save(_island, "ada-kucuk.png");
         if (_island is not null) { _island.ForceOpen = true; await Task.Delay(1500); Save(_island, "ada-buyuk.png"); _island.ShowPage(1); await Task.Delay(1200); Save(_island, "ada-pano.png"); }
+        if (_island is not null) File.WriteAllText(file + ".fare.txt", "FARE: " + await MouseTest(_island));
         await _web.CoreWebView2.ExecuteScriptAsync("open('clip')");
         await Task.Delay(1500);
-        using (var f = File.Create(Path.Combine(Path.GetDirectoryName(file)!, "pano-sayfasi.png")))
-            await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f);
+        using (var full = new MemoryStream())
+        {
+            await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, full);
+            using var page = Image.FromStream(full);
+            using var small = new Bitmap(page, page.Width * 2 / 3, page.Height * 2 / 3); // günlüğe sığsın
+            small.Save(Path.Combine(Path.GetDirectoryName(file)!, "pano-sayfasi.png"), System.Drawing.Imaging.ImageFormat.Jpeg);
+        }
         Quit();
+    }
+
+    /// <summary>Otomatik test: gerçek fareyle adayı açar, tekerlekle sayfa değiştirir, pano satırına tıklar.</summary>
+    async Task<string> MouseTest(Island island)
+    {
+        island.ForceOpen = false;
+        var screen = Screen.PrimaryScreen!.Bounds;
+        Cursor.Position = new Point(screen.Left + 5, screen.Bottom - 200);
+        await Task.Delay(1000);
+        var closed = !island.IsOpen;
+        _settings.LastPage = _settings.Pages[0].Id;
+        Cursor.Position = new Point(screen.Left + screen.Width / 2, screen.Top);
+        await Task.Delay(900);
+        var opened = island.IsOpen;
+        Cursor.Position = new Point(screen.Left + screen.Width / 2, screen.Top + 60);
+        await Task.Delay(200);
+        mouse_event(0x0800, 0, 0, -120, 0);
+        await Task.Delay(900);
+        var wheel = _settings.LastPage == _settings.Pages[1].Id && island.IsOpen;
+        Clipboard.SetText("baska");
+        await Task.Delay(700);
+        var row = island.HitCenter("clip:" + _clips.Items.First(i => i.Kind == "link").Id);
+        Cursor.Position = row;
+        await Task.Delay(200);
+        mouse_event(0x0002, 0, 0, 0, 0); mouse_event(0x0004, 0, 0, 0, 0);
+        await Task.Delay(500);
+        var click = Clipboard.GetText().StartsWith("https://github.com/");
+        Cursor.Position = new Point(screen.Left + 5, screen.Bottom - 200);
+        await Task.Delay(1000);
+        return $"kapali={closed} acildi={opened} tekerlek={wheel} tiklama={click} kapandi={!island.IsOpen}";
     }
 
     void Post(string type, object message)
@@ -475,6 +511,7 @@ sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    [DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, nint extra);
     [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(nint window);
     [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(nint window);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();

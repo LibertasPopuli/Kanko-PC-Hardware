@@ -28,6 +28,8 @@ sealed class Island : Overlay
     Rectangle _bounds, _stay;     // _stay: kısa bir sayfaya geçince fare dışarıda kalıp ada kapanmasın
     /// <summary>Otomatik testte fare olmadan büyütmek için.</summary>
     public bool ForceOpen;
+    public bool IsOpen => _open >= 1;
+    public Point HitCenter(string id) { var a = Hits.Find(h => h.Id == id).Area; return PointToScreen(new Point((int)(a.X + a.Width / 2), (int)(a.Y + a.Height / 2))); }
 
     public Island(Settings settings, ClipStore clips, Action openMain, Action close) : base(openMain, close, "Ada")
     {
