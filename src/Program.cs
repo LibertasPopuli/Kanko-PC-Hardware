@@ -127,7 +127,9 @@ static class Program
         finally { Log.Try("Sınama klasörü", 0, () => { Directory.Delete(folder, true); return 0; }); }
 
         var s = new Settings { IslandBig = ["mem", "fps"], Island = true, Pages = [] }.Upgrade();
-        Check(s.Pages is [{ Name: "Genel", Items: ["mem", "fps"] }] && s.WantsFps, "eski ada ayarı ilk sayfaya taşınmalı");
+        Check(s.Pages is [{ Name: "Genel", Items: ["mem", "fps"] }, { Name: "Dönüştür", Items: ["convert"] }] && s.WantsFps, "eski ada ayarı ilk sayfaya taşınmalı");
+        s.RemovePage(s.Pages[1].Id);
+        Check(s.Upgrade().Pages.Count == 1, "silinen Dönüştür sayfası geri gelmemeli");
         s.AddPage("Pano", "clip"); s.MovePage(s.Pages[1].Id, -1); s.RenamePage("genel", "  Oyun  ");
         Check(string.Join(",", s.Pages.Select(p => p.Name)) == "Pano,Oyun", "ada sayfaları");
         s.RemovePage(s.Pages[0].Id); s.RemovePage("genel");
