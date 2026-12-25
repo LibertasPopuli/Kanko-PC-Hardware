@@ -12,7 +12,7 @@
     <RootNamespace>Kanko</RootNamespace>
     <Product>Kanko PC Hardware</Product>
     <!-- Yeni sürüm yayınlamak için yalnızca bu numarayı artırıp main dalına gönderin. -->
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>

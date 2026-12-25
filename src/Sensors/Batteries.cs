@@ -1,127 +1,86 @@
-using System.Runtime.InteropServices;
-using HidSharp;
-using HidSharp.Reports;
-using Microsoft.Win32.SafeHandles;
+using System.Text.RegularExpressions;
+using Kanko.Sensors.Battery;
 
 namespace Kanko.Sensors;
 
-record BatterySample(string Name, string Kind, int? Percent, bool Charging, bool Online);
+/// <param name="Percent">Null ise cihaz bağlı ama pilini bildirmiyor ya da henüz yanıt vermedi.</param>
+/// <param name="Approximate">Cihaz yüzde yerine kaba bir seviye ya da voltaj bildiriyor.</param>
+record BatterySample(string Name, string Kind, int? Percent, bool Charging, bool Online, bool Approximate = false);
 
 /// <summary>
-/// Kablosuz cihazların pilini USB alıcısına sorar; cihazda hiçbir ayarı değiştirmez, sürücü istemez.
-/// Protokol kaynakları: openrazer (Razer), frpmneto/battery-widget ve HaloBattery (HyperX).
+/// Bağlı kablosuz cihazlar ve pilleri. Cihazlara yalnızca durumları sorulur; hiçbir ayar değişmez, sürücü ya da
+/// yönetici izni gerekmez. Yeni marka eklemek için Battery klasörüne bakın.
 /// </summary>
 static class Batteries
 {
-    static readonly (int Pid, string Name)[] Razer =
-    [
-        (0x00B6, "Razer DeathAdder V3 Pro"), (0x00B7, "Razer DeathAdder V3 Pro"), (0x00C2, "Razer DeathAdder V3 Pro"), (0x00C3, "Razer DeathAdder V3 Pro"),
-        (0x007A, "Razer Viper Ultimate"), (0x007B, "Razer Viper Ultimate"),
-    ];
-    static readonly int[] HyperX = [0x05B7, 0x0C9D, 0x0FCC];
     static readonly Dictionary<string, int> LastKnown = [];
 
     public static List<BatterySample> Read()
     {
+        var all = Log.Try("HID listesi", [], Endpoint.All);
+        var bluetooth = Log.Try("Bluetooth cihazları", [], Bluetooth.Read);
         var found = new List<BatterySample>();
-        var all = DeviceList.Local.GetHidDevices().ToList();
-        foreach (var d in all.Where(d => d.VendorID == 0x1532))
-        {
-            var name = Razer.FirstOrDefault(r => r.Pid == d.ProductID).Name;
-            if (name is null || Log.Try("Razer raporu", 0, d.GetMaxFeatureReportLength) != 91) continue;
-            found.Add(Make(name, "mouse", Log.Try("Razer pili", null, () => ReadRazer(d.DevicePath))));
-        }
-        foreach (var d in all.Where(d => d.VendorID == 0x03F0 && HyperX.Contains(d.ProductID)))
-        {
-            if (!Log.Try("HyperX arayüzü", false, () => HasUsagePage(d, 0xFF13))) continue;
-            found.Add(Make("HyperX Cloud III Wireless", "headset", Log.Try("HyperX pili", null, () => ReadHyperX(d))));
-        }
-        // Aynı cihaz kabloyla ve alıcıyla iki kez görünebilir; yanıt vereni tut.
-        return [.. found.GroupBy(b => b.Name).Select(g => g.OrderByDescending(b => b.Online).ThenByDescending(b => b.Charging).First())];
+        found.AddRange(Log.Try("Razer", [], () => Razer.Read(all).ToList()));
+        found.AddRange(Log.Try("Logitech", [], () => Logitech.Read(all).ToList()));
+        found.AddRange(Log.Try("Corsair", [], () => Corsair.Read(all).ToList()));
+        found.AddRange(Log.Try("Tablodaki cihazlar", [], () => ReadModels(all).ToList()));
+        found.AddRange(Log.Try("Oyun kolları", [], () => Controllers.Read(all, bluetooth.Any(b => b.Name.Contains("Xbox", StringComparison.OrdinalIgnoreCase))).ToList()));
+        found.AddRange(Log.Try("Diğer kablosuz cihazlar", [], () => Unknown(all, found).ToList()));
+        // PlayStation kolu Bluetooth'ta "Wireless Controller" adıyla ikinci kez görünür.
+        var sony = found.Any(b => b.Name is "DualSense" or "DualShock 4");
+        found.AddRange(bluetooth.Where(b => !(sony && b.Name.Contains("Wireless Controller", StringComparison.OrdinalIgnoreCase) && !b.Name.Contains("Xbox", StringComparison.OrdinalIgnoreCase))));
+        return Merge(found);
     }
 
-    static BatterySample Make(string name, string kind, (int Percent, bool Charging)? r)
+    /// <summary>Aynı cihaz kabloyla ve alıcıyla iki kez görünebilir; yanıt vereni tut.</summary>
+    public static List<BatterySample> Merge(List<BatterySample> found) =>
+        [.. found.GroupBy(b => b.Name).Select(g => g.OrderByDescending(b => b.Online && b.Percent is not null).ThenByDescending(b => b.Charging).ThenByDescending(b => b.Percent is not null).First())];
+
+    public static BatterySample Make(string name, string kind, Level? r)
     {
-        if (r is { } v) { LastKnown[name] = v.Percent; return new(name, kind, v.Percent, v.Charging, true); }
+        if (r is { } v) { LastKnown[name] = v.Percent; return new(name, kind, v.Percent, v.Charging, true, v.Approximate); }
         return new(name, kind, LastKnown.TryGetValue(name, out var last) ? last : null, false, false);
     }
 
-    static bool HasUsagePage(HidDevice d, uint page) =>
-        d.GetReportDescriptor().DeviceItems.Any(i => i.Usages.GetAllValues().Any(u => u >> 16 == page));
-
-    // ---- Razer: 90 baytlık özellik raporu ----
-
-    public static byte[] RazerRequest(byte command)
+    static IEnumerable<BatterySample> ReadModels(List<Endpoint> all)
     {
-        var b = new byte[91]; // [0] rapor numarası, ardından 90 baytlık paket
-        b[2] = 0x1F; b[6] = 2; b[7] = 0x07; b[8] = command;
-        for (var i = 3; i < 89; i++) b[89] ^= b[i];
-        return b;
-    }
-
-    static (int, bool)? ReadRazer(string path)
-    {
-        // Windows fareyi kendine ayırır; erişim hakkı istemeden açmak özellik raporları için yeterlidir.
-        using var h = CreateFileW(path, 0, 3, 0, 3, 0, 0);
-        if (h.IsInvalid) return null;
-        if (Ask(h, 0x80) is not { } level) return null;
-        return ((int)Math.Round(level * 100 / 255.0), Ask(h, 0x84) is > 0);
-    }
-
-    static byte? Ask(SafeFileHandle h, byte command)
-    {
-        for (var attempt = 0; attempt < 8; attempt++)
-        {
-            var request = RazerRequest(command);
-            if (!HidD_SetFeature(h, request, request.Length)) return null;
-            for (var i = 0; i < 5; i++)
+        foreach (var g in all.Where(e => !e.Bluetooth).GroupBy(e => (e.Vid, e.Pid)))
+            foreach (var m in Models.All[g.Key])
             {
-                Thread.Sleep(35);
-                var r = new byte[91];
-                if (!HidD_GetFeature(h, r, r.Length)) return null;
-                // Synapse aynı kanalı kullanır; başka komutun yanıtını kendi yanıtımız sanma.
-                if (r[7] != 0x07 || r[8] != command) break;
-                if (r[1] == 0x02) return r[10];
-                if (r[1] is 0x03 or 0x05) return null;
-                if (r[1] == 0x04) break; // fare uykuda
+                Level? level = null;
+                foreach (var e in g.Where(e => (m.Page == -1 || (m.Page == 0 ? e.Page >= 0xFF00 : e.Page == m.Page)) && (m.Interface < 0 || e.Interface is -1 || e.Interface == m.Interface)))
+                    if ((level = Log.Try<Level?>(m.Name, null, () => Read(e, m))) is not null) break;
+                yield return Make(m.Name, m.Kind, level);
             }
-        }
-        return null;
     }
 
-    // ---- HyperX: 0x66 numaralı rapor ----
-
-    static (int, bool)? ReadHyperX(HidDevice d)
+    static Level? Read(Endpoint e, Model m)
     {
-        if (!d.TryOpen(out var s)) return null;
-        using (s)
-        {
-            s.ReadTimeout = 300;
-            var length = d.GetMaxOutputReportLength();
-            if (length < 2) return null;
-            if (AskHyperX(s, 0x89, length) is not { } r || ParseHyperX(r) is not { } percent) return null;
-            return (percent, AskHyperX(s, 0x8A, length) is { Length: > 2 } c && c[2] is 1 or 2);
-        }
+        var link = e.Open();
+        if (link is null) return null;
+        using var _ = (IDisposable)link;
+        return m.Read(link);
     }
 
-    public static int? ParseHyperX(byte[] r) => r.Length < 5 || r[2] == 0 && r[3] == 0 || r[4] > 100 ? null : r[4];
+    static readonly Dictionary<(int, int), string?> Names = [];
 
-    static byte[]? AskHyperX(HidStream s, byte command, int length)
+    /// <summary>Pilini okumayı bilmediğimiz ama adından kablosuz olduğu anlaşılan USB alıcıları; en azından listede görünsün.</summary>
+    static IEnumerable<BatterySample> Unknown(List<Endpoint> all, List<BatterySample> found)
     {
-        var request = new byte[length];
-        request[0] = 0x66;
-        request[1] = command;
-        s.Write(request);
-        for (var i = 0; i < 6; i++)
+        foreach (var g in all.Where(e => !e.Bluetooth && e.Vid is not (0x054C or 0x045E)).GroupBy(e => (e.Vid, e.Pid)))
         {
-            try { if (s.Read() is { Length: > 2 } r && r[0] == 0x66 && r[1] == command) return r; }
-            catch (TimeoutException) { }
+            if (Models.All.Contains(g.Key) || g.Key.Vid == 0x1532 && Razer.Knows(g.Key.Pid) || g.Key.Vid == 0x1B1C && Corsair.Knows(g.Key.Pid)) continue;
+            if (g.Key.Vid == 0x046D && found.Any(b => b.Name.StartsWith("Logitech"))) continue;
+            if (!Names.TryGetValue(g.Key, out var name)) Names[g.Key] = name = Log.Try<string?>("Cihaz adı", null, () => FullName(g.First().Device.GetManufacturer(), g.First().Device.GetProductName()));
+            if (name is null || !LooksWireless(name)) continue;
+            bool Is(int usage) => g.Any(e => e.Page == 1 && e.Usage == usage);
+            var kind = Regex.IsMatch(name, "headset|headphone|kulakl", RegexOptions.IgnoreCase) || g.All(e => e.Page is 0x0C or >= 0xFF00) ? "headset" : Is(2) && !Regex.IsMatch(name, "keyboard", RegexOptions.IgnoreCase) ? "mouse" : Is(6) ? "keyboard" : "other";
+            yield return new(name, kind, null, false, true);
         }
-        return null;
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
-    [DllImport("hid.dll", SetLastError = true)] static extern bool HidD_SetFeature(SafeFileHandle device, byte[] buffer, int length);
-    [DllImport("hid.dll", SetLastError = true)] static extern bool HidD_GetFeature(SafeFileHandle device, byte[] buffer, int length);
+    public static bool LooksWireless(string name) => Regex.IsMatch(name, @"wireless|receiver|dongle|2\.4 ?g|lightspeed|hyperspeed|slipstream", RegexOptions.IgnoreCase) && !Regex.IsMatch(name, "bluetooth|wi-?fi|lan|charg", RegexOptions.IgnoreCase);
+
+    static string FullName(string? maker, string? product) =>
+        string.IsNullOrWhiteSpace(maker) || (product ?? "").Contains(maker.Trim(), StringComparison.OrdinalIgnoreCase) ? (product ?? "").Trim() : $"{maker.Trim()} {product?.Trim()}";
 }

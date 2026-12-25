@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Kanko.Sensors;
+using Kanko.Sensors.Battery;
 using Velopack;
 
 namespace Kanko;
@@ -56,7 +57,6 @@ static class Program
 
     static void TestLogic()
     {
-        static void Check(bool ok, string what) { if (!ok) throw new Exception("Sınama başarısız: " + what); }
 
         // 10 dakikalık oyun: 60-80 °C, sabit 180 W
         GameReport? done = null;
@@ -84,9 +84,83 @@ static class Program
         Check(string.Join("|", cells.Select(c => c.Label + "=" + string.Join(",", c.Values.Select(v => v.Value + v.Level)))) ==
             "FPS=–0|İşlemci=%400|Bellek=%500,16,0 GB0|C: disk=%951|Arka=900 RPM0|Fare=%151", "gösterge içeriği");
 
-        var q = Batteries.RazerRequest(0x80);
+        TestBatteries();
+        var q = Razer.Request(0x80);
         Check(q.Length == 91 && q[89] == (0x02 ^ 0x07 ^ 0x80), "Razer sağlama toplamı");
-        Check(Batteries.ParseHyperX([0x66, 0x89, 0x0F, 0xA0, 73]) == 73 && Batteries.ParseHyperX([0x66, 0x89, 0, 0, 0]) is null, "HyperX yanıtı");
+    }
+
+    static void Check(bool ok, string what) { if (!ok) throw new Exception("Sınama başarısız: " + what); }
+
+    /// <summary>Elimizde olmayan cihazların yerine, belgelenmiş yanıtlarını veren sahte cihazlar koyar.</summary>
+    sealed class FakeLink(Func<byte[], byte[]?> answer) : ILink
+    {
+        readonly Queue<byte[]> _replies = new([[1, 2, 3, 4, 5, 6, 7, 8]]); // araya giren ilgisiz rapor
+        public void Send(byte[] report) { if (answer(report) is { } r) { Array.Resize(ref r, Math.Max(r.Length, 20)); _replies.Enqueue(r); } }
+        public byte[]? Receive(int milliseconds) { if (_replies.TryDequeue(out var r)) return r; Thread.Sleep(5); return null; }
+        public byte[]? GetFeature(byte id, int length) => answer([id]);
+        public bool SetFeature(byte[] report) { Send(report); return true; }
+    }
+
+    static void TestBatteries()
+    {
+        static Level? Of(int vid, int pid, Func<byte[], byte[]?> answer) => Models.All[(vid, pid)].Single().Read(new FakeLink(answer));
+        void Same(Level? got, Level? want, string what) => Check(got == want, $"{what}: {got} yerine {want} olmalı");
+
+        // Tablo: Nova 7 yüzde ve beş adımlı, kapalıyken yok
+        Same(Of(0x1038, 0x22A1, q => q[0] == 0xB0 ? [0xB0, 3, 57, 3] : null), new(57, false), "Nova 7");
+        Same(Of(0x1038, 0x2202, q => [0xB0, 3, 3, 1]), new(75, true), "Nova 7 adımlı");
+        Same(Of(0x1038, 0x22A1, q => [0xB0, 3, 57, 0]), null, "Nova 7 kapalı");
+        Same(Of(0x1038, 0x1838, q => q[0] == 0xD2 ? [0xD2, 0x80 | 11] : null), new(50, true), "Aerox 3");
+        Same(Of(0x1038, 0x12AD, q => q[1] == 0x14 ? [6, 0x14, 3] : [6, 0x18, 88]), new(88, false), "Arctis 7");
+        Same(Of(0x1038, 0x230A, q => [0xB0, 0, 0, 3, 3, 90, 40]), new(40, false), "GameBuds");
+        Same(Of(0x1B1C, 0x0A55, q => [0x64, 0, 0x80 | 66, 0xB1, 1]), new(66, false), "Corsair Void");
+        Same(Of(0x03F0, 0x05B7, q => q[1] == 0x89 ? [0x66, 0x89, 0x0F, 0xA0, 73] : [0x66, 0x8A, 1]), new(73, true), "HyperX Cloud III");
+        Same(Of(0x03F0, 0x05B7, q => [0x66, q[1], 0, 0, 0]), null, "HyperX kapalı");
+        Same(Of(0x03F0, 0x098D, q => q[2] switch { 3 => [0x21, 0xBB, 3, 2], 0x0B => [0x21, 0xBB, 0x0B, 81], _ => [0x21, 0xBB, 0x0C, 0] }), new(81, false), "Cloud Alpha");
+        Same(Of(0x0ECB, 0x205C, q => q[0] == 0x68 ? [0x68, 1] : [0x49, 44]), new(44, false), "JBL 610");
+        Same(Of(0x0ECB, 0x2125, q => [0x86, 0, 0xDD, 1, 0, 1, 0, 0, 0, 0, 0, 0x0D, 0, 1, 0, 0x80 | 70]), new(70, true), "JBL 650");
+        Same(Of(0x0ECB, 0x2125, q => null), null, "yanıtsız cihaz");
+        Check(Models.All.All(g => g.Count() == 1), "tabloda yinelenen cihaz");
+
+        // Logitech: 2. yuvada fare, 1. yuva boş
+        var name = "G PRO X SUPERLIGHT"u8.ToArray();
+        var logitech = new FakeLink(q =>
+        {
+            if (q[1] == 1) return [0x10, 1, 0x8F, q[2], q[3], 9, 0];
+            byte[]? data = (q[2], q[3] >> 4, q[4] << 8 | q[5]) switch
+            {
+                (0, 0, 0x1004) => [6], (0, 0, 0x0005) => [3], (0, _, _) => [0],
+                (6, 1, _) => [83, 8, 0], (3, 0, _) => [(byte)name.Length], (3, 1, _) => name[q[4]..Math.Min(q[4] + 16, name.Length)], (3, 2, _) => [3], _ => null,
+            };
+            return data is null ? null : [0x11, q[1], q[2], q[3], .. data];
+        });
+        Check(new Logitech(logitech, null).ReadSlot(1) is null, "boş Logitech yuvası");
+        Check(new Logitech(logitech, null).ReadSlot(2) is { Name: "Logitech G PRO X SUPERLIGHT", Kind: "mouse", Percent: 83, Charging: false, Online: true }, "Logitech faresi");
+        Same(Logitech.Parse(0x1001, [0x0E, 0xE3, 0]), new(50, false, true), "Logitech voltajı");
+
+        // Corsair alıcısı: 1. yuvada fare, 2. yuvada klavye. Kulaklık yanıtında ek rapor numarası var.
+        var corsair = Corsair.ReadDevice(new FakeLink(q =>
+        {
+            var v = (q[0], q[2]) switch { (8, 0x36) => 6, (9, 0x0F) => 640, (9, 0x10) => 2, (9, 0x12) => 0x1BD6, (10, 0x0F) => 1000, (10, 0x10) => 1, (10, 0x12) => 0x1BAB, _ => -1 };
+            return v < 0 ? null : [(byte)(q[0] - 8), 2, 0, (byte)v, (byte)(v >> 8)];
+        }), 0x1BDC);
+        Check(string.Join("|", corsair.Select(b => $"{b.Name} {b.Kind} {b.Percent} {b.Charging}")) == "Corsair M65 RGB Ultra Wireless mouse 64 False|Corsair K100 Air Wireless keyboard 100 True", "Corsair alıcısı");
+        var virtuoso = Corsair.ReadDevice(new FakeLink(q => q[1] != 9 ? null : q[3] == 0x0F ? [1, 1, 2, 0, 0x20, 3] : q[3] == 0x10 ? [1, 1, 2, 0, 2, 0] : [1, 1, 2, 5, 0, 0]), 0x0A64);
+        Check(virtuoso is [{ Percent: 80, Kind: "headset", Charging: false }], "Corsair kulaklığı");
+
+        var pad = new byte[64]; pad[0] = 1; pad[53] = 0x17;
+        var sense = new FakeLink(q => pad); sense.Send([]);
+        Same(Controllers.ReadSony(sense, true, false), new(70, true), "DualSense");
+
+        // Bağlı Samsung kulaklık (pil alt kayıtta), bağlı ama pilsiz hoparlör, eşleşmiş ama bağlı olmayan JBL
+        var bt = Bluetooth.Group([
+            new(@"BTHENUM\DEV_A1B2C3D4E5F6\8&1&0&BLUETOOTHDEVICE_A1B2C3D4E5F6", "Galaxy Buds3 Pro", null, true, 0x240404),
+            new(@"BTHENUM\{0000111E-0000-1000-8000-00805F9B34FB}_VID&00010075_PID&A013\8&1&0&A1B2C3D4E5F6_C00000000", "Galaxy Buds3 Pro Hands-Free", 70, null, null),
+            new(@"BTHENUM\DEV_111111111111\8&1&0&BLUETOOTHDEVICE_111111111111", "Salon", null, true, 0x240414),
+            new(@"BTHENUM\DEV_222222222222\8&1&0&BLUETOOTHDEVICE_222222222222", "JBL Tune", 40, false, 0x240404)]);
+        Check(string.Join("|", bt.Select(b => $"{b.Name} {b.Kind} {b.Percent}")) == "Galaxy Buds3 Pro headset 70|Salon speaker ", "Bluetooth");
+        Check(Batteries.LooksWireless("Acme 2.4G Receiver") && !Batteries.LooksWireless("USB Bluetooth Dongle") && !Batteries.LooksWireless("Gaming Keyboard"), "kablosuz adı");
+        Check(Batteries.Merge([new("A", "mouse", 50, false, false), new("A", "mouse", 60, true, true)]) is [{ Percent: 60 }], "aynı cihaz");
     }
 
     /// <summary>Arayüz açmadan bütün okuyucuları çalıştırıp sonucu dosyaya yazar.</summary>

@@ -57,14 +57,16 @@ static class WidgetData
             list.Add(new("diskTemp:" + d.Index, "disk:" + d.Index, diskName(d.Index), "Disk", $"{diskName(d.Index)} sıcaklığı", F(d.Temp, "°"), Heat(d.Temp, 60, 72)));
         for (var i = 0; i < (s.Fans?.Rpm.Length ?? 0); i++)
             list.Add(new("fan:" + i, "fan:" + i, fanName(i), fanName(i), fanName(i), s.Fans!.Rpm[i] > 0 ? F(s.Fans.Rpm[i], " RPM") : "Duruyor"));
-        foreach (var b in batteries)
+        foreach (var b in batteries.Where(b => b.Percent is not null || !b.Online)) // pilini hiç bildirmeyen cihaz seçeneklerde yer kaplamasın
         {
             var name = b.Name.Split(' ', 2) is [_, var model] ? model : b.Name; // marka adı olmadan kısa kalsın
-            list.Add(new("bat:" + b.Name, "bat:" + b.Name, name, b.Kind == "mouse" ? "Fare" : "Kulaklık", $"{name} pili",
+            list.Add(new("bat:" + b.Name, "bat:" + b.Name, name, KindName(b.Kind), $"{name} pili",
                 b.Percent is { } p ? F(p, b.Charging ? " şarjda" : b.Online ? "" : " uykuda", "%") : null, b is { Percent: <= 20, Charging: false } ? 1 : 0));
         }
         return list;
     }
+
+    static string KindName(string kind) => kind switch { "mouse" => "Fare", "keyboard" => "Klavye", "headset" => "Kulaklık", "gamepad" => "Kol", "speaker" => "Hoparlör", "phone" => "Telefon", _ => "Pil" };
 
     /// <summary>Seçilen değerleri donanıma göre gruplar. Okunamayan değer yer kaplamaz; FPS oyun yokken "–" görünür.</summary>
     public static List<Cell> Cells(List<WidgetItem> catalog, IReadOnlyCollection<string> keys) =>

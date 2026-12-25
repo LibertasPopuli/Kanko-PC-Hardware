@@ -240,7 +240,7 @@ const pages = {
       h('div', { class: 'card' }, h('h2', {}, 'Oyunlar ve cihazlar'),
         toggle('report', 'Oyun raporu', 'Oyunları yalnızca çalışan programların adından tanır, oyuna hiçbir şekilde dokunmaz.'),
         v.report ? gamesBox() : null,
-        toggle('battery', 'Kablosuz cihazların pili', !v.battery ? 'Razer DeathAdder V3 Pro, Viper Ultimate ve HyperX Cloud III Wireless desteklenir.' : devs ? `Bulunan: ${devs}` : 'Desteklenen cihaz bulunamadı. Razer DeathAdder V3 Pro, Viper Ultimate ve HyperX Cloud III Wireless desteklenir.')),
+        toggle('battery', 'Kablosuz cihazların pili', v.battery && devs ? `Bulunan: ${devs}` : (v.battery ? 'Şu anda bağlı kablosuz cihaz bulunamadı. ' : '') + 'Bluetooth cihazların ve Logitech, Razer, SteelSeries, Corsair, HyperX, JBL gibi markaların USB alıcılı birçok modelinin pilini gösterir.')),
       h('div', { class: 'card' }, h('h2', {}, 'Güncelleme'), msg, h('div', { class: 'actions' }, go, check)),
       h('div', { class: 'card' }, h('h2', {}, 'Uygulama hakkında'), h('p', { class: 'note' }, 'Uygulama donanımı yalnızca okur, hiçbir ayarı değiştirmez. İnternete yalnızca güncellemeler ve sürücü kurulumu için bağlanır.'), h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => send('repo') }, 'GitHub sayfasını aç'))))],
       set() {
@@ -313,7 +313,7 @@ function reportCard(r) {
 function batteryCard() {
   return h('div', { class: 'card batteries' }, h('h2', {}, 'Kablosuz cihazlar'), h('div', { class: 'grid g2' }, app.battery.map(b => {
     const m = meter(b.name), known = b.percent !== null && b.percent !== undefined;
-    m.set(known ? b.percent : 0, !b.online ? known ? `Uykuda, son %${b.percent}` : 'Uykuda ya da kapalı' : `%${b.percent}${b.charging ? ', şarj oluyor' : ''}`, b.online && !b.charging && b.percent <= 20);
+    m.set(known ? b.percent : 0, b.online && !known ? 'Bağlı, pilini bildirmiyor' : !b.online ? known ? `Uykuda, son %${b.percent}` : 'Uykuda ya da kapalı' : `${b.approximate ? 'Yaklaşık ' : ''}%${b.percent}${b.charging ? ', şarj oluyor' : ''}`, known && b.online && !b.charging && b.percent <= 20);
     return m.el;
   })));
 }

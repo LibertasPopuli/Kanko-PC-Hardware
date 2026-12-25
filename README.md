@@ -16,7 +16,7 @@ Uygulama imzalı olmadığı için Windows "bilinmeyen yayıncı" uyarısı gös
 - ARCTIC 10 kanallı USB fan kontrolcüsü: her fanın devri ve hız ayarı
 - Tüm sensörlerin en düşük, en yüksek ve ortalama değerleri
 - Takılı donanımın listesi
-- Razer DeathAdder V3 Pro, Viper Ultimate ve HyperX Cloud III Wireless pil durumu
+- Bağlı kablosuz cihazlar ve pilleri: Bluetooth cihazlar, Logitech, Razer, SteelSeries, Corsair, HyperX ve JBL Quantum'un USB alıcılı birçok modeli, Xbox ve PlayStation kolları
 - İsteğe bağlı: tepside çalışma, Windows ile açılma, oyun raporları, içeriği seçilebilen mini pencere ve ekranın üstünde fareyle büyüyen ada
 - FPS (isteğe bağlı, yönetici izni ister): Windows olay kayıtlarından ölçülür, oyuna müdahale edilmez
 
@@ -34,4 +34,4 @@ Uygulama yalnızca okur, donanım ayarı değiştirmez.
 
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (MPL-2.0), [HidSharp](https://www.zer7.com/software/hidsharp) (Apache-2.0), [Velopack](https://github.com/velopack/velopack) (MIT), Microsoft WebView2
 
-Pil protokolleri için başvurulanlar: [openrazer](https://github.com/openrazer/openrazer), [battery-widget](https://github.com/frpmneto/battery-widget), [HaloBattery](https://github.com/HeyOkay/HaloBattery)
+Pil protokolleri için başvurulanlar: [openrazer](https://github.com/openrazer/openrazer), [battery-widget](https://github.com/frpmneto/battery-widget), [HaloBattery](https://github.com/HeyOkay/HaloBattery), [HeadsetControl](https://github.com/Sapd/HeadsetControl), [Solaar](https://github.com/pwr-Solaar/Solaar), [rivalcfg](https://github.com/flozz/rivalcfg), [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub)
