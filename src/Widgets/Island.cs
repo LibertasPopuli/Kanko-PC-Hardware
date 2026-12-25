@@ -76,10 +76,11 @@ sealed class Island : Overlay
         if (!Visible) return;
         using Font bold = Bold(13), plain = Plain(12), tileValue = Bold(16), tileLabel = Plain(12);
         float gap = S(14), inner = S(5), smallHeight = S(28);
+        float need;
         using (var g = CreateGraphics())
         {
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            var need = _small.Sum(c => Measure(g, c.Short, plain) + c.Values.Sum(v => inner + Measure(g, v.Value!, bold))) + Math.Max(0, _small.Count - 1) * gap + S(30);
+            need = _small.Sum(c => Measure(g, c.Short, plain) + c.Values.Sum(v => inner + Measure(g, v.Value!, bold))) + Math.Max(0, _small.Count - 1) * gap + S(30);
             _smallWidth = Math.Max(_smallWidth, need);
         }
         // Yatay hareket olmadan yumuşak yavaşlama
@@ -106,7 +107,7 @@ sealed class Island : Overlay
             var smallAlpha = Tiny ? 0 : 1 - t * 2.5f;
             if (smallAlpha > 0)
             {
-                var x = (size.Width - (_smallWidth - S(30))) / 2;
+                var x = (size.Width - (need - S(30))) / 2;
                 foreach (var c in _small)
                 {
                     Write(g, c.Short, plain, Fade(Soft, smallAlpha), x, (smallHeight - plain.Height) / 2);
