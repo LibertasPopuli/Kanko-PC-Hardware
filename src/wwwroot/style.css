@@ -136,3 +136,32 @@ label.pickrow { cursor: pointer; }
 .fpsline p { margin: 0; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 14px; font-weight: 600; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 select { font: inherit; color: inherit; background: var(--raise); border: 1px solid #3a454a; border-radius: 8px; padding: 6px 10px; }
+.search { width: 100%; max-width: 420px; background: var(--card); border: 1px solid #3a454a; border-radius: 8px; padding: 8px 12px; margin-bottom: 20px; user-select: text; }
+.actions.top { margin: 0; flex: none; }
+.intro, .tip { margin-bottom: 20px; }
+.empty { margin-bottom: 20px; }
+.clips { display: grid; gap: 8px; margin-bottom: 22px; }
+.clip { display: flex; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.clip .body { flex: 1; min-width: 0; border: 0; background: none; text-align: left; padding: 12px 16px; cursor: pointer; border-radius: 10px; }
+.clip:has(.body:hover) { background: var(--raise); }
+.ctext { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ctext.link { color: #4cc9a6; }
+.clip img { display: block; max-height: 110px; max-width: 100%; border-radius: 6px; }
+.side { flex: none; display: flex; align-items: center; gap: 14px; padding: 8px 12px; }
+.when.ok { color: #4cc9a6; }
+.mini { display: flex; gap: 8px; }
+.mini .btn { padding: 4px 10px; font-size: 13px; }
+.clip-options .field { padding-bottom: 14px; }
+.field small { display: block; font-weight: 400; color: var(--soft); }
+.clip-options .toggle { border-top: 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 14px; }
+.tab { border: 1px solid transparent; background: var(--card); border-radius: 16px; padding: 5px 14px; color: var(--soft); cursor: pointer; }
+.tab:hover { color: var(--ink); }
+.tab[aria-pressed=true] { background: var(--raise); border-color: var(--a); color: var(--ink); font-weight: 600; }
+.tab.plus { background: none; border: 1px dashed #4a565b; }
+.tab:disabled { opacity: .5; cursor: default; }
+.sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.pagebar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.pagebar label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.pagebar input { width: 170px; background: var(--card); border: 1px solid #3a454a; border-radius: 8px; padding: 6px 10px; font-weight: 400; user-select: text; }
+.gap { margin: 0 0 14px; }

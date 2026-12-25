@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Kanko.Clip;
 using Kanko.Sensors;
 using Kanko.Widgets;
 using Microsoft.Web.WebView2.Core;
@@ -24,6 +25,11 @@ sealed class MainForm : Form
     readonly string? _smoke;
     // Arayüz sonradan açılırsa son durumları kaçırmasın diye tür başına son ileti saklanır.
     readonly ConcurrentDictionary<string, string> _state = new();
+    readonly ClipStore _clips;
+    // Office gibi programlar tek kopyada birkaç bildirim gönderir; son bildirimden biraz sonra bir kez okunur.
+    readonly System.Windows.Forms.Timer _clipTimer = new() { Interval = 120 };
+    int _clipTries;
+    bool _clipListening;
     MiniWindow? _mini;
     Island? _island;
     List<Device> _devices = [];
@@ -39,6 +45,8 @@ sealed class MainForm : Form
         _mayShow = !hidden;
         _extra = new(s => Post(s.Type, s), Settings.DataFolder);
         _updater = new(s => Post(s.Type, s), _extra.Stop);
+        _clips = new(_smoke is null ? Path.Combine(Settings.DataFolder, "pano") : smoke + ".pano", OnClips);
+        _clipTimer.Tick += (_, _) => { _clipTimer.Stop(); if (!_clips.Capture() && ++_clipTries < 8) _clipTimer.Start(); };
         _games = new(Path.Combine(Settings.DataFolder, "reports.json"), OnGame);
         Text = "Kanko PC Hardware";
         Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "app.ico"));
@@ -75,9 +83,11 @@ sealed class MainForm : Form
     void Begin()
     {
         Post("app", new { type = "app", version = Application.ProductVersion.Split('+')[0] });
-        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandHideFullscreen = false; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.IslandBig = [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"]; _ = SmokeAsync(_smoke); }
+        if (_smoke is not null) { _settings.Mini = _settings.Island = _settings.Report = true; _settings.IslandHideFullscreen = false; _settings.IslandSmall = ["cpuLoad", "mem", "fps"]; _settings.Clip = true; _settings.ClipPaused = false; _settings.Pages = [new("genel", "Genel", [.. _settings.IslandBig, "fps", "cpuClock", "memGb", "free:C:", "netUp"])]; _settings.ClipPageAdded = false; _settings.MiniItems = [.. _settings.MiniItems, "clip"]; _ = SmokeAsync(_smoke); }
         ApplySettings();
         PostReports();
+        _clips.Expire(_settings.ClipDays);
+        OnClips();
         new Thread(SensorLoop) { IsBackground = true, Name = "Sensors" }.Start();
         new Thread(BatteryLoop) { IsBackground = true, Name = "Batteries" }.Start();
         _ = Task.Run(() => { _devices = Inventory.Collect(); Post("inventory", new { type = "inventory", devices = _devices }); });
@@ -107,6 +117,9 @@ sealed class MainForm : Form
         _games.Stop();
         _stop.Cancel();
         _batteryNow.Set();
+        _clipTimer.Stop();
+        if (_clipListening) RemoveClipboardFormatListener(Handle);
+        _clips.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         _extra.Stop();
@@ -162,6 +175,16 @@ sealed class MainForm : Form
             case "item": SetItem(message.Split(':', 4)); break;
             case "island-screen": _settings.IslandScreen = message.Split(':', 2)[1]; ApplySettings(); break;
             case "fan-name" when parts.Length == 3 && int.TryParse(parts[1], out var fan) && fan is >= 0 and < 10: SetFanName(fan, parts[2]); break;
+            case "page-add": _settings.AddPage("Yeni sayfa"); ApplySettings(); break;
+            case "page-name" when parts.Length == 3: _settings.RenamePage(parts[1], parts[2]); ApplySettings(); break;
+            case "page-move" when parts.Length == 3: _settings.MovePage(parts[1], parts[2] == "1" ? 1 : -1); ApplySettings(); break;
+            case "page-remove" when parts.Length == 2: _settings.RemovePage(parts[1]); ApplySettings(); break;
+            case "clip-copy" when parts.Length == 2: Post("clipCopied", new { type = "clipCopied", id = parts[1], ok = _clips.Copy(parts[1]) }); break;
+            case "clip-pin" when parts.Length == 3: _clips.Pin(parts[1], parts[2] == "1"); break;
+            case "clip-delete" when parts.Length == 2: _clips.Remove(parts[1]); break;
+            case "clip-clear": _clips.Clear(); break;
+            case "clip-days" when parts.Length == 2 && int.TryParse(parts[1], out var days) && days is >= 1 and <= 365: _settings.ClipDays = days; _clips.Expire(days); ApplySettings(); break;
+            case "clip-find": { var q = message.Split(':', 2)[^1]; Post("clipFound", new { type = "clipFound", query = q, ids = _clips.Find(q) }); break; }
             case "extras-off": _extra.Disable(); break;
             case "install": _ = _updater.InstallAsync(); break;
             case "repo": Process.Start(new ProcessStartInfo(Updater.Repo) { UseShellExecute = true }); break;
@@ -181,6 +204,17 @@ sealed class MainForm : Form
             case "island": _settings.Island = on; break;
             case "islandHide": _settings.IslandHide = on; break;
             case "islandHideFullscreen": _settings.IslandHideFullscreen = on; break;
+            case "clip":
+                _settings.Clip = on;
+                _settings.ClipPaused = false;
+                // İlk açılışta adaya hazır bir Pano sayfası koy; kullanıcı silerse bir daha eklenmez.
+                if (on && !_settings.ClipPageAdded)
+                {
+                    _settings.ClipPageAdded = true;
+                    if (!_settings.Pages.Any(p => p.Items.Contains(WidgetData.Clip))) _settings.AddPage("Pano", WidgetData.Clip);
+                }
+                break;
+            case "clipPaused": _settings.ClipPaused = on; break;
             case "battery": _settings.Battery = on; _batteryNow.Set(); break;
             case "report": _settings.Report = on; if (!on) _games.Stop(); break;
             case "autostart": Log.Try("Windows ile açılma", 0, () => { Settings.Autostart = on; return 0; }); break;
@@ -198,7 +232,7 @@ sealed class MainForm : Form
         {
             case "mini": _settings.MiniItems = Change(_settings.MiniItems, 40); break;
             case "small": _settings.IslandSmall = Change(_settings.IslandSmall, 3); break;
-            case "big": _settings.IslandBig = Change(_settings.IslandBig, 40); break;
+            case var l when l.StartsWith("page-"): _settings.Pages = [.. _settings.Pages.Select(q => "page-" + q.Id == l ? q with { Items = Change(q.Items, 40) } : q)]; break;
         }
         ApplySettings();
     }
@@ -225,9 +259,10 @@ sealed class MainForm : Form
     {
         _settings.Save();
         _tray.Visible = _settings.Tray;
+        ListenClipboard(_settings.Clip && !_settings.ClipPaused);
         if (_settings.Mini && _mini is null)
         {
-            _mini = new MiniWindow(_settings, ShowMain, () => Set("mini", false));
+            _mini = new MiniWindow(_settings, _clips, ShowMain, () => Set("mini", false));
             _mini.Show();
         }
         else if (!_settings.Mini && _mini is not null)
@@ -237,7 +272,7 @@ sealed class MainForm : Form
         }
         if (_settings.Island && _island is null)
         {
-            _island = new Island(_settings, ShowMain, () => Set("island", false));
+            _island = new Island(_settings, _clips, ShowMain, () => Set("island", false));
             _island.Show();
         }
         else if (!_settings.Island && _island is not null)
@@ -248,8 +283,28 @@ sealed class MainForm : Form
         _layoutChanged = true;
         if (_extraStarted) _extra.Apply(_settings.WantsFps);
         Post("settings", new { type = "settings", _settings.Tray, _settings.Mini, _settings.Report, _settings.Battery, autostart = Log.Try("Windows ile açılma", false, () => Settings.Autostart), _settings.Games,
-            _settings.MiniItems, _settings.Island, _settings.IslandSmall, _settings.IslandBig, _settings.IslandHide, _settings.IslandHideFullscreen, fanNames = _settings.FanNames.ToDictionary(x => x.Key.ToString(), x => x.Value),
+            _settings.MiniItems, _settings.Island, _settings.IslandSmall, _settings.Pages, Settings.MaxPages, _settings.Clip, _settings.ClipPaused, _settings.ClipDays, _settings.IslandHide, _settings.IslandHideFullscreen, fanNames = _settings.FanNames.ToDictionary(x => x.Key.ToString(), x => x.Value),
             islandScreen = _settings.IslandScreen ?? Screen.PrimaryScreen?.DeviceName, screens = Screen.AllScreens.Select((s, i) => new { id = s.DeviceName, name = $"Monitör {i + 1}, {s.Bounds.Width}×{s.Bounds.Height}{(s.Primary ? ", ana" : "")}" }) });
+    }
+
+    void ListenClipboard(bool on)
+    {
+        if (on == _clipListening) return;
+        if (on) AddClipboardFormatListener(Handle); else { RemoveClipboardFormatListener(Handle); _clipTimer.Stop(); }
+        _clipListening = on;
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x031D && _clipListening) { _clipTries = 0; _clipTimer.Stop(); _clipTimer.Start(); } // WM_CLIPBOARDUPDATE
+        base.WndProc(ref m);
+    }
+
+    void OnClips()
+    {
+        Post("clips", new { type = "clips", items = _clips.Items.Select(i => new { i.Id, i.Kind, text = i.Kind == "image" ? i.Label : ClipStore.Cut(i.Text, 600), i.Time, i.Pinned, i.Thumb }) });
+        _mini?.Redraw();
+        _island?.Redraw();
     }
 
     void SensorLoop()
@@ -270,14 +325,16 @@ sealed class MainForm : Form
                 Post("sample", new { type = "sample", data = sample });
                 var catalog = WidgetData.Catalog(sample, key, _batteries, i => _devices.Find(d => d.Kind == "disk" && d.Index == i)?.Name ?? $"Disk {i}", _settings.FanName);
                 PostCatalog(catalog);
-                var (mini, small, big) = (WidgetData.Cells(catalog, _settings.MiniItems), WidgetData.Cells(catalog, _settings.IslandSmall), WidgetData.Cells(catalog, _settings.IslandBig));
+                var (mini, small) = (WidgetData.Cells(catalog, _settings.MiniItems), WidgetData.Cells(catalog, _settings.IslandSmall));
+                var pages = _settings.Pages.Select(p => new PageView(p.Id, p.Name, WidgetData.Cells(catalog, p.Items), p.Items.Contains(WidgetData.Clip))).ToList();
                 var changed = _layoutChanged;
                 _layoutChanged = false;
                 var now = tick;
                 Ui(() =>
                 {
                     _mini?.Set(mini, changed);
-                    _island?.Set(small, big, changed);
+                    _island?.Set(small, pages, changed);
+                    if (now % 600 == 599) _clips.Expire(_settings.ClipDays);
                     if (now % 3 != 0) return;
                     _mini?.KeepOnTop();
                     _island?.KeepOnTop();
@@ -347,19 +404,43 @@ sealed class MainForm : Form
     {
         await Task.Delay(4000);
         ShowMain();
-        await Task.Delay(40000);
+        // Pano: yazı, link, resim kaydedilmeli; parola yöneticisi işareti taşıyan kaydedilmemeli.
+        async Task Put(DataObject d) { Clipboard.SetDataObject(d, true, 10, 100); await Task.Delay(700); }
+        Set("clip", true);
+        await Put(new DataObject(DataFormats.UnicodeText, "Sayın müvekkil,\r\nduruşma günü 14 Ocak saat 10.30"));
+        await Put(new DataObject(DataFormats.UnicodeText, "https://github.com/LibertasPopuli/Kanko-PC-Hardware"));
+        var hidden = new DataObject(DataFormats.UnicodeText, "GIZLI-PAROLA");
+        hidden.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream([0, 0, 0, 0]));
+        await Put(hidden);
+        hidden = new DataObject(DataFormats.UnicodeText, "GIZLI-PAROLA-2");
+        hidden.SetData("CanIncludeInClipboardHistory", new MemoryStream([0, 0, 0, 0]));
+        await Put(hidden);
+        using (var picture = new Bitmap(320, 200))
+        {
+            using (var g = Graphics.FromImage(picture)) { g.Clear(Color.SteelBlue); g.FillEllipse(Brushes.Gold, 110, 50, 100, 100); }
+            var d = new DataObject(); d.SetImage(picture);
+            await Put(d);
+        }
+        if (_clips.Items.LastOrDefault() is { } first) { _clips.Pin(first.Id, true); _clips.Copy(first.Id); await Task.Delay(700); }
+        var clipLog = string.Join("|", _clips.Items.Select(i => $"{i.Kind}:{i.Label}:{i.Pinned}")) + "\nPANO GERI: " + Clipboard.GetText().ReplaceLineEndings(" / ");
+        await Task.Delay(36000);
         async Task<string> Text() => JsonSerializer.Deserialize<string>(await _web.CoreWebView2.ExecuteScriptAsync("document.body.innerText"))!;
         using (var f = File.Create(file))
             await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f);
         var text = await Text();
         await _web.CoreWebView2.ExecuteScriptAsync("open('settings')");
         await Task.Delay(1500);
+        File.WriteAllText(file + ".pano.txt", "PANO: " + clipLog);
         File.WriteAllText(file + ".txt", text + "\n----\n" + await Text());
         void Save(Overlay? o, string name) => o?.LastFrame?.Save(Path.Combine(Path.GetDirectoryName(file)!, name));
         foreach (var o in new Overlay?[] { _mini, _island }) if (o is not null) { o.KeepFrames = true; o.Redraw(); }
         Save(_mini, "mini.png");
         Save(_island, "ada-kucuk.png");
-        if (_island is not null) { _island.ForceOpen = true; await Task.Delay(1500); Save(_island, "ada-buyuk.png"); }
+        if (_island is not null) { _island.ForceOpen = true; await Task.Delay(1500); Save(_island, "ada-buyuk.png"); _island.ShowPage(1); await Task.Delay(1200); Save(_island, "ada-pano.png"); }
+        await _web.CoreWebView2.ExecuteScriptAsync("open('clip')");
+        await Task.Delay(1500);
+        using (var f = File.Create(Path.Combine(Path.GetDirectoryName(file)!, "pano-sayfasi.png")))
+            await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, f);
         Quit();
     }
 
@@ -394,6 +475,8 @@ sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    [DllImport("user32.dll")] static extern bool AddClipboardFormatListener(nint window);
+    [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(nint window);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);

@@ -2,13 +2,14 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using Kanko.Clip;
 
 namespace Kanko.Widgets;
 
 /// <summary>Kenarları yumuşak, saydam, hep üstte duran ve odağı hiç almayan pencere.</summary>
 abstract class Overlay : Form
 {
-    protected static readonly Color Ink = Color.FromArgb(240, 244, 242), Soft = Color.FromArgb(165, 176, 173);
+    protected static readonly Color Ink = Color.FromArgb(240, 244, 242), Soft = Color.FromArgb(165, 176, 173), Accent = Color.FromArgb(62, 201, 164);
     static readonly Color Warm = Color.FromArgb(232, 150, 74), Hot = Color.FromArgb(240, 110, 92);
     /// <summary>Son çizilen görüntü; otomatik testte kaydedilir.</summary>
     public Bitmap? LastFrame { get; private set; }
@@ -25,7 +26,64 @@ abstract class Overlay : Form
         menu.Items.Add("Ana pencereyi aç", null, (_, _) => openMain());
         menu.Items.Add(name + " kapat", null, (_, _) => close());
         ContextMenuStrip = menu;
-        DoubleClick += (_, _) => openMain();
+        OpenMain = openMain;
+        DoubleClick += (_, _) => { if (HitAt() is null) openMain(); };
+    }
+
+    // ---- Tıklanabilir alanlar: her çizimde yeniden doldurulur ----
+    protected readonly Action OpenMain;
+    protected readonly List<(RectangleF Area, string Id, Action Act)> Hits = [];
+    protected string? Hover;
+    string? _down;
+
+    string? HitAt() { var p = PointToClient(Cursor.Position); return Hits.FindLast(h => h.Area.Contains(p)).Id; }
+    void Track()
+    {
+        var id = HitAt();
+        if (id == Hover) return;
+        Hover = id;
+        Cursor = id is null ? Cursors.Default : Cursors.Hand;
+        Redraw();
+    }
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); Track(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (Hover is not null) { Hover = null; Redraw(); } }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); _down = e.Button == MouseButtons.Left ? HitAt() : null; }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        var id = _down;
+        _down = null;
+        if (e.Button != MouseButtons.Left || id is null || id != HitAt()) return;
+        Hits.FindLast(h => h.Id == id).Act();
+        if (!IsDisposed) Redraw();
+    }
+    /// <summary>Sürükleme başladı, bırakınca tıklama sayılmasın.</summary>
+    protected void CancelClick() => _down = null;
+
+    /// <summary>Tek satırlık pano kaydı. Tıklanınca panoya kopyalar.</summary>
+    protected void DrawClip(Graphics g, ClipStore clips, ClipItem c, RectangleF r, Font f, float alpha)
+    {
+        var id = "clip:" + c.Id;
+        Hits.Add((r, id, () => clips.Copy(c.Id)));
+        int A(int a) => (int)(a * Math.Clamp(alpha, 0, 1));
+        if (Hover == id)
+        {
+            using var shape = Rounded(r, S(7));
+            using var fill = new SolidBrush(Color.FromArgb(A(28), 255, 255, 255));
+            g.FillPath(fill, shape);
+        }
+        float x = r.X + S(8), end = r.Right - S(8);
+        if (clips.JustCopied(c.Id)) { Write(g, "Kopyalandı, yapıştırabilirsin", f, Color.FromArgb(A(255), Accent), x, r.Y + (r.Height - f.Height) / 2, end - x); return; }
+        if (c.Kind == "image" && clips.Thumbnail(c) is { } picture)
+        {
+            var side = r.Height - S(6);
+            var width = Math.Clamp(side * picture.Width / picture.Height, side * .6f, side * 2.2f);
+            using var fade = new ImageAttributes();
+            fade.SetColorMatrix(new ColorMatrix { Matrix33 = Math.Clamp(alpha, 0, 1) });
+            g.DrawImage(picture, new Rectangle((int)x, (int)(r.Y + S(3)), (int)width, (int)side), 0, 0, picture.Width, picture.Height, GraphicsUnit.Pixel, fade);
+            x += width + S(8);
+        }
+        Write(g, c.Label, f, Color.FromArgb(A(255), c.Kind == "link" ? Accent : Ink), x, r.Y + (r.Height - f.Height) / 2, end - x);
     }
 
     protected override bool ShowWithoutActivation => true;

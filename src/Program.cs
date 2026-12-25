@@ -85,8 +85,52 @@ static class Program
             "FPS=–0|İşlemci=%400|Bellek=%500,16,0 GB0|C: disk=%951|Arka=900 RPM0|Fare=%151", "gösterge içeriği");
 
         TestBatteries();
+        TestClips();
         var q = Razer.Request(0x80);
         Check(q.Length == 91 && q[89] == (0x02 ^ 0x07 ^ 0x80), "Razer sağlama toplamı");
+    }
+
+    static void TestClips()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "kanko-pano-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string pinned, picture;
+            using (var c = new Clip.ClipStore(folder, () => { }))
+            {
+                c.AddText("Müvekkil MÜŞTEKİ Ilgın'da"); c.AddText("https://uyap.gov.tr/a"); c.AddText("  "); c.AddText("Müvekkil MÜŞTEKİ Ilgın'da");
+                Check(c.Items.Count == 2 && c.Items[0].Kind == "text" && c.Items[1] is { Kind: "link", Label: "uyap.gov.tr/a" }, "pano yinelenen kayıt");
+                Check(c.Find("musteki ilgin").Count == 1 && c.Find("UYAP").Count == 1 && c.Find("yok").Count == 0, "pano araması");
+                using var bmp = new Bitmap(800, 400);
+                c.AddPicture(Clip.ClipStore.Encode(bmp));
+                picture = Directory.GetFiles(folder, "*.img").Single();
+                pinned = c.Items[1].Id;
+                c.Pin(pinned, true);
+            }
+            var raw = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(folder, "items.dat")));
+            Check(!raw.Contains("vekkil") && !raw.Contains("uyap"), "pano şifreli olmalı");
+            using (var c = new Clip.ClipStore(folder, () => { }))
+            {
+                Check(c.Items.Count == 3 && c.Pinned.Single().Text.StartsWith("Müvekkil") && c.Items[0] is { Width: 800, Label: "Resim 800×400" } && c.Thumbnail(c.Items[0])?.Width == 360, "pano yeniden açılış");
+                Thread.Sleep(20);
+                c.Expire(0);
+                Check(c.Items.Count == 1 && c.Items[0].Id == pinned, "pano süresi");
+            }
+            Check(!File.Exists(picture), "silinen resim diskte kalmamalı");
+            using (var c = new Clip.ClipStore(folder, () => { }))
+            {
+                for (var i = 0; i < 320; i++) c.AddText("kayıt " + i);
+                Check(c.Recent.Count() == 300 && c.Pinned.Count() == 1 && c.Items[0].Text == "kayıt 319", "pano sınırı");
+            }
+        }
+        finally { Log.Try("Sınama klasörü", 0, () => { Directory.Delete(folder, true); return 0; }); }
+
+        var s = new Settings { IslandBig = ["mem", "fps"], Island = true, Pages = [] }.Upgrade();
+        Check(s.Pages is [{ Name: "Genel", Items: ["mem", "fps"] }] && s.WantsFps, "eski ada ayarı ilk sayfaya taşınmalı");
+        s.AddPage("Pano", "clip"); s.MovePage(s.Pages[1].Id, -1); s.RenamePage("genel", "  Oyun  ");
+        Check(string.Join(",", s.Pages.Select(p => p.Name)) == "Pano,Oyun", "ada sayfaları");
+        s.RemovePage(s.Pages[0].Id); s.RemovePage("genel");
+        Check(s.Pages.Count == 1, "son sayfa silinmemeli");
     }
 
     static void Check(bool ok, string what) { if (!ok) throw new Exception("Sınama başarısız: " + what); }

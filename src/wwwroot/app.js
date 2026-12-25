@@ -1,6 +1,6 @@
 'use strict';
 const host = window.chrome?.webview;
-const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, widgets: [], fps: { state: 'off' }, battery: [], reports: { items: [] }, history: [], stats: new Map(), page: 'home', view: null, shape: '' };
+const app = { version: '', inventory: null, update: { state: 'checking' }, extras: { state: 'off' }, settings: { games: [] }, widgets: [], fps: { state: 'off' }, battery: [], reports: { items: [] }, clips: [], clipQuery: '', clipFound: null, islandTab: 'small', history: [], stats: new Map(), page: 'home', view: null, shape: '' };
 const send = m => host?.postMessage(m);
 const A = 'var(--a)', B = 'var(--b)';
 
@@ -218,6 +218,34 @@ const pages = {
     if (!app.inventory) return { el: [...title('Donanım', 'Donanım listesi hazırlanıyor…')], set() {} };
     return { el: [...title('Donanım', 'Bu bilgisayarda takılı parçalar'), ...Object.entries(names).filter(([k]) => devices(k).length).map(([k, n]) => [h('h2', {}, n), h('div', { class: 'grid g2' }, devices(k).map(card))]).flat()], set() {} };
   } },
+  clip: { name: 'Pano', icon: 'M9 4H6v17h12V4h-3M9 2.5h6v4H9zM9 11h6M9 15h4', build() {
+    const { clip, clipPaused, clipDays, tray } = app.settings;
+    const list = h('div'), search = h('input', { id: 'clip-search', type: 'search', class: 'search', placeholder: 'Kopyaladıklarında ara', 'aria-label': 'Kopyaladıklarında ara', spellcheck: 'false', value: app.clipQuery, oninput: e => findClips(e.target.value) });
+    const days = h('select', { id: 'clip-days', onchange: e => send('clip-days:' + e.target.value) }, [[1, '1 gün'], [3, '3 gün'], [7, '7 gün'], [30, '30 gün']].map(([v, n]) => h('option', { value: v, selected: v === clipDays }, n)));
+    let shown;
+    return { el: [h('div', { class: 'head' }, h('div', {}, title('Pano', !clip ? 'Kopyaladıklarını saklar, sonra tek tıkla yeniden kopyalarsın.' : clipPaused ? 'Duraklatıldı, yeni kopyalar kaydedilmiyor.' : 'Bir kayda tıklayınca panoya kopyalanır, istediğin yere yapıştırırsın.')),
+        h('div', { class: 'actions top' }, clip ? h('button', { class: 'btn', id: 'clip-pause', onclick: () => send(`set:clipPaused:${clipPaused ? 0 : 1}`) }, clipPaused ? 'Devam et' : 'Duraklat') : null,
+          h('button', { class: 'btn', id: 'clip-clear', onclick: e => confirmClick(e.target, 'Silmek için tekrar bas', () => send('clip-clear')) }, 'Geçmişi sil'))),
+      clip ? null : h('div', { class: 'card intro' }, h('p', { class: 'note' }, 'Kopyaladığın yazılar, linkler ve resimler şifrelenip yalnızca bu bilgisayarda saklanır, internete gönderilmez. Parola yöneticilerinin gizli işaretlediği kopyalar kaydedilmez, ama elle kopyaladığın bir parola kaydedilir.'),
+        h('p', { class: 'note' }, 'Yazılar biçimsiz saklanır: kalın yazı ve renk gibi özellikler geri gelmez.'),
+        h('div', { class: 'actions' }, h('button', { class: 'btn main', id: 'clip-on', onclick: () => send('set:clip:1') }, 'Pano geçmişini aç'))),
+      clip && !tray ? h('p', { class: 'note tip' }, "Pencereyi kapatınca kayıt durur. Sürmesi için Ayarlar'dan “Tepside çalış” seçeneğini aç.") : null,
+      search, list,
+      clip ? h('div', { class: 'card clip-options' }, h('label', { class: 'field' }, h('span', {}, 'Kayıtlar ne kadar dursun', h('small', {}, 'Sabitlediklerin silinmez.')), days),
+        toggle('clip', 'Pano geçmişi', 'Kapatınca yeni kopyalar kaydedilmez. Eski kayıtları silmek için “Geçmişi sil” düğmesini kullan.')) : null],
+      set() {
+        const key = [app.clips, app.clipFound];
+        if (shown && key.every((k, i) => k === shown[i])) return;
+        shown = key;
+        const focus = list.contains(document.activeElement) && document.activeElement.id;
+        const items = app.clipFound ? app.clips.filter(c => app.clipFound.has(c.id)) : app.clips;
+        const part = (name, all) => all.length ? [h('h2', {}, name), h('div', { class: 'clips' }, all.map(clipRow))] : [];
+        search.hidden = !app.clips.length; document.getElementById('clip-clear')?.toggleAttribute('disabled', !app.clips.some(c => !c.pinned));
+        list.replaceChildren(...part('Sabitlenenler', items.filter(c => c.pinned)), ...part('Son kopyalananlar', items.filter(c => !c.pinned)),
+          ...(items.length ? [] : [h('p', { class: 'note empty' }, app.clipFound ? 'Aramana uyan kayıt yok.' : clip ? 'Henüz bir şey kopyalanmadı. Herhangi bir programda bir şey kopyala, burada görünür.' : '')]));
+        if (focus) document.getElementById(focus)?.focus();
+      } };
+  } },
   reports: { name: 'Oyun raporları', icon: 'M5 3h10l4 4v14H5zM9 17v-4M12 17v-7M15 17v-2', build() {
     const { active, items } = app.reports, on = app.settings.report;
     const intro = active ? `${active} açık, değerler kaydediliyor.` : on ? 'Oyun bekleniyor. En az 2 dakika süren oyunların raporu çıkar.' : 'Oyun raporu kapalı.';
@@ -233,7 +261,7 @@ const pages = {
         toggle('tray', 'Tepside çalış', 'Pencereyi kapatınca uygulama saatin yanındaki simgede çalışmaya devam eder.'),
         toggle('autostart', 'Windows ile birlikte aç', v.tray ? 'Bilgisayar açılınca tepside sessizce başlar.' : 'Bilgisayar açılınca pencere de açılır. Sessiz başlaması için tepside çalışmayı da aç.'),
         toggle('mini', 'Mini pencere', 'Hep üstte duran küçük gösterge. Sürükleyip istediğin monitöre koyabilirsin, çift tıklayınca bu pencere açılır.'),
-        v.mini ? h('div', { class: 'panel' }, h('h3', {}, 'Mini pencerede görünenler'), itemPicker([['mini', 'Göster', v.miniItems]]), fpsStatus(v.miniItems)) : null,
+        v.mini ? h('div', { class: 'panel' }, h('h3', {}, 'Mini pencerede görünenler'), itemPicker([['mini', 'Göster', v.miniItems]]), v.miniItems.includes('clip') ? h('p', { class: 'info' }, 'Mini pencerede son kopyaladıkların hep açıkta durur. Ekranını paylaşırken aklında olsun.') : null, fpsStatus(v.miniItems)) : null,
         toggle('island', 'Ada', 'Ekranın üst ortasında durur, fareyi üzerine götürünce büyür. Küçükken altındaki pencereye tıklamanı engellemez.'),
         v.island ? islandPanel(v) : null),
       extrasCard(),
@@ -250,6 +278,30 @@ const pages = {
       } };
   } },
 };
+function clipTime(t) {
+  const d = new Date(t), clock = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? clock : `${d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })} ${clock}`;
+}
+function clipRow(c) {
+  return h('div', { class: 'clip' },
+    h('button', { class: 'body', id: 'c-' + c.id, title: 'Kopyala', onclick: () => send('clip-copy:' + c.id) },
+      c.thumb ? h('img', { src: 'data:image/jpeg;base64,' + c.thumb, alt: c.text }) : h('span', { class: 'ctext ' + c.kind }, c.text)),
+    h('div', { class: 'side' }, h('span', { class: 'when' }, clipTime(c.time)),
+      h('div', { class: 'mini' }, h('button', { class: 'btn', id: 'p-' + c.id, onclick: () => send(`clip-pin:${c.id}:${c.pinned ? 0 : 1}`) }, c.pinned ? 'Sabiti kaldır' : 'Sabitle'), h('button', { class: 'btn', id: 'd-' + c.id, onclick: () => send('clip-delete:' + c.id) }, 'Sil'))));
+}
+let findTimer;
+function findClips(q) {
+  app.clipQuery = q; clearTimeout(findTimer);
+  if (!q.trim()) { app.clipFound = null; draw(); return; }
+  findTimer = setTimeout(() => send('clip-find:' + q), 120);
+}
+function clipCopied(m) {
+  const when = document.getElementById('c-' + m.id)?.parentElement.querySelector('.when');
+  if (!when) return;
+  const old = clipTime(app.clips.find(c => c.id === m.id)?.time);
+  when.classList.toggle('ok', m.ok); text(when, m.ok ? 'Kopyalandı' : 'Kopyalanamadı, tekrar dene');
+  setTimeout(() => { when.classList.remove('ok'); text(when, old); }, 1500);
+}
 function card(d) { return h('div', { class: 'card device' }, h('h2', {}, d.name), h('dl', {}, d.fields.map(f => [h('dt', {}, f.label), h('dd', {}, f.value)]).flat())); }
 function toggle(key, name, info) {
   const on = !!app.settings[key];
@@ -258,12 +310,13 @@ function toggle(key, name, info) {
 }
 // lists: [[liste adı, sütun başlığı, seçili anahtarlar, en çok]]
 function itemPicker(lists) {
-  const names = { fps: 'Oyun', cpu: 'İşlemci', gpu: 'Ekran kartı', mem: 'Bellek', board: 'Anakart', net: 'İnternet', vol: 'Disk doluluğu', disk: 'Disk sıcaklığı', fan: 'Fanlar', bat: 'Piller' };
+  const names = { tool: 'Araçlar', fps: 'Oyun', cpu: 'İşlemci', gpu: 'Ekran kartı', mem: 'Bellek', board: 'Anakart', net: 'İnternet', vol: 'Disk doluluğu', disk: 'Disk sıcaklığı', fan: 'Fanlar', bat: 'Piller' };
   const groups = new Map();
   for (const w of app.widgets) groups.set(w.group, [...(groups.get(w.group) || []), w]);
   if (!groups.size) return h('p', { class: 'info' }, 'Değerler hazırlanıyor…');
-  const off = w => w.key !== 'fps' && w.note && app.extras.state !== 'on';
-  return h('div', { class: 'picker' }, [...groups].map(([g, items]) => h('div', { class: 'pick' },
+  const off = w => w.key === 'clip' ? !app.settings.clip : w.key !== 'fps' && w.note && app.extras.state !== 'on';
+  const only = lists.length === 1 && lists[0][0] === 'small';
+  return h('div', { class: 'picker' }, [...groups].filter(([g]) => g !== 'tool' || !only).map(([g, items]) => h('div', { class: 'pick' },
     h('div', { class: 'pickrow pickhead' }, h('span', {}, names[g] || g), lists.length > 1 ? lists.map(l => h('span', { class: 'col' }, l[1])) : null),
     items.map(w => {
       const boxes = lists.map(([list, col, chosen, max]) => {
@@ -286,8 +339,26 @@ function islandPanel(v) {
     v.screens.length > 1 ? h('label', { class: 'field' }, 'Hangi ekranda dursun', pick) : null,
     toggle('islandHide', 'Boştayken gizle', 'Fareyi ekranın üst ortasına değdirince açılır.'),
     toggle('islandHideFullscreen', 'Tam ekranda gizle', 'Oyun ya da video ekranı kaplarken görünmez. Oyunda FPS görmek istiyorsan kapat.'),
-    h('h3', {}, 'Adada görünenler'), h('p', { class: 'info' }, `Küçükken en çok 3 değer görünür (${v.islandSmall.length}/3 seçili).`),
-    itemPicker([['small', 'Küçük', v.islandSmall, 3], ['big', 'Büyük', v.islandBig]]), fpsStatus(v.islandSmall, v.islandBig));
+    h('h3', {}, 'Adada görünenler'), islandTabs(v));
+}
+// Küçük hâl ve her sayfa ayrı sekmedir; seçili sekmenin içeriği altında düzenlenir.
+function islandTabs(v) {
+  if (app.pageCount && v.pages.length > app.pageCount && app.pageWanted) app.islandTab = v.pages[v.pages.length - 1].id;
+  if (v.pages.length !== app.pageCount) app.pageWanted = false;
+  app.pageCount = v.pages.length;
+  const i = v.pages.findIndex(p => p.id === app.islandTab), page = v.pages[i];
+  if (!page) app.islandTab = 'small';
+  const go = id => { app.islandTab = id; app.view = null; draw(); };
+  const tab = (id, name) => h('button', { class: 'tab', id: 'tab-' + id, 'aria-pressed': String(id === app.islandTab), onclick: () => go(id) }, name);
+  const small = v.islandSmall, chosen = page ? page.items : small;
+  return h('div', {}, h('div', { class: 'tabs' }, tab('small', 'Küçükken'), h('span', { class: 'sep' }), v.pages.map(p => tab(p.id, p.name)),
+      h('button', { class: 'tab plus', id: 'page-add', disabled: v.pages.length >= v.maxPages, onclick: () => { app.pageWanted = true; send('page-add'); } }, '+ Sayfa ekle')),
+    page ? [h('div', { class: 'pagebar' }, h('label', {}, 'Sayfa adı', h('input', { id: 'page-name', value: page.name, maxlength: 16, spellcheck: 'false', onchange: e => send(`page-name:${page.id}:${e.target.value}`) })),
+        v.pages.length > 1 ? [h('button', { class: 'btn', id: 'page-left', disabled: i === 0, onclick: () => send(`page-move:${page.id}:-1`) }, 'Sola al'), h('button', { class: 'btn', id: 'page-right', disabled: i === v.pages.length - 1, onclick: () => send(`page-move:${page.id}:1`) }, 'Sağa al'),
+          h('button', { class: 'btn', id: 'page-del', onclick: e => confirmClick(e.target, 'Silmek için tekrar bas', () => send('page-remove:' + page.id)) }, 'Sayfayı sil')] : null),
+      h('p', { class: 'info gap' }, v.pages.length > 1 ? 'Ada açıkken fare tekerleğiyle ya da sayfa adına tıklayarak geçersin. Son baktığın sayfa hatırlanır.' : 'Birden fazla sayfan olunca fare tekerleğiyle aralarında geçersin.')]
+      : h('p', { class: 'info gap' }, `Küçükken en çok 3 değer görünür (${small.length}/3 seçili).`),
+    itemPicker([page ? ['page-' + page.id, page.name, page.items] : ['small', 'Küçük', small, 3]]), fpsStatus(chosen));
 }
 function gamesBox() {
   const input = h('input', { id: 'game', placeholder: 'örnek: oyun.exe', maxlength: 80, 'aria-label': 'Oyunun program adı', spellcheck: 'false' });
@@ -354,6 +425,7 @@ function shapeOf(x) {
   const base = [app.page, !!app.inventory, x.cpu.cores.length, x.gpus.map(g => g.id), x.disks.map(d => d.index), x.volumes.map(v => v.letter), x.net.map(n => n.id), !!x.fans, !!x.extra, app.extras];
   if (app.page === 'home') base.push(app.battery);
   if (app.page === 'settings') base.push(app.settings, app.battery.map(b => b.name), app.widgets, app.fps);
+  if (app.page === 'clip') base.push(app.settings.clip, app.settings.clipPaused, app.settings.clipDays, app.settings.tray);
   if (app.page === 'reports') base.push(app.reports, app.settings.report);
   if (app.page === 'sensors') base.push(flatten(x).map(q => q.id));
   return JSON.stringify(base);
@@ -384,6 +456,9 @@ function receive(m) {
   else if (m.type === 'fps') { app.fps = m; draw(); }
   else if (m.type === 'battery') { app.battery = m.devices; draw(); }
   else if (m.type === 'reports') { app.reports = m; draw(); }
+  else if (m.type === 'clips') { app.clips = m.items; if (app.clipFound) findClips(app.clipQuery); if (app.page === 'clip') draw(); }
+  else if (m.type === 'clipFound') { if (m.query === app.clipQuery) { app.clipFound = new Set(m.ids); if (app.page === 'clip') draw(); } }
+  else if (m.type === 'clipCopied') clipCopied(m);
   else if (m.type === 'extras') { app.extras = m; draw(); }
   else if (m.type === 'update') { app.update = m; banner(); if (app.page === 'settings') draw(); }
 }

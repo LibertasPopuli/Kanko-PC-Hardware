@@ -10,7 +10,7 @@ record Cell(string Label, string Short, List<WidgetItem> Values);
 static class WidgetData
 {
     static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
-    public const string Fps = "fps";
+    public const string Fps = "fps", Clip = "clip";
     const string NeedsSensors = "İşlemci ve anakart sensörleri açık olmalı", NeedsAdmin = "Yönetici izni ister";
 
     static string? F(double? v, string unit, string before = "", int digits = 0) => v is { } x && double.IsFinite(x) ? before + x.ToString("N" + digits, Tr) + unit : null;
@@ -31,6 +31,7 @@ static class WidgetData
         double? vram = KeyValues.Pick(gpu, "SmallData", "gpu memory used", "dedicated memory used"), gpuFan = KeyValues.Pick(gpu, "Fan", "fan");
         var list = new List<WidgetItem>
         {
+            new(Clip, "tool", "Pano", "Pano", "Pano", null, 0, "Pano geçmişi açık olmalı"), // değer değil araçtır, pencereler kendisi çizer
             new(Fps, "fps", "FPS", "FPS", "FPS", F(k.Fps, ""), 0, NeedsAdmin),
             new("cpuTemp", "cpu", "İşlemci", "CPU", "İşlemci sıcaklığı", F(k.CpuTemp, "°"), Heat(k.CpuTemp, 80, 92), NeedsSensors),
             new("cpuLoad", "cpu", "İşlemci", "CPU", "İşlemci kullanımı", F(k.CpuLoad, "", "%")),
